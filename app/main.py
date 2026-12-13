@@ -38,7 +38,11 @@ def main():
                                            background_color="#0b1220", js_api=api)
             api.window = window
             mac_dock_icon()
-            window.events.closing += lambda: [j.cancel() for j in QUEUE.jobs.values() if j.status == "running"]
+            def stop_jobs():  # pywebview needs a None/hashable return value
+                for job in QUEUE.jobs.values():
+                    if job.status == "running":
+                        job.cancel()
+            window.events.closing += stop_jobs
             webview.start()
             server.shutdown()
             return
