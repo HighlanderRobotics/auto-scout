@@ -1,0 +1,1 @@
+{"time_s": 94, "robots": [{"team": "3970", "box": [731, 416, 840, 483], "visible": true, "source": "configs/mqz4_identity_checkpoints_v1.json:heldout"}, {"team": "7137", "box": [276, 490, 425, 599], "visible": true, "source": "configs/mqz4_identity_checkpoints_v1.json:heldout"}], "coordinates": "full 1920x1080 frame (converted from main-crop [0,220,1920,720] pixels)"}

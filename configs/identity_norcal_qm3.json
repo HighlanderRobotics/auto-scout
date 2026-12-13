@@ -1,0 +1,26 @@
+{
+  "name": "NorCal State Championship Qualification 3, full video",
+  "youtube_id": "MQZ4Yrw86uQ",
+  "frames": "datasets/consistent_ids_norcal_qm3/frames",
+  "t0": 0.0,
+  "fps": 5,
+  "crop": [
+    0,
+    220,
+    1920,
+    720
+  ],
+  "red": [
+    "9470",
+    "5104",
+    "10339"
+  ],
+  "blue": [
+    "3970",
+    "2204",
+    "7137"
+  ],
+  "reference": "configs/identity_norcal_qm3_checkpoints",
+  "reference_note": "Sparse agent-reviewed checkpoints from earlier identity work (configs/mqz4_identity_checkpoints_v1.json development+heldout and configs/mqz4_identity_late_checkpoints_v2.json). Only listed robots are scored.",
+  "weights": "runs/temporal_multicamera_v1/weights/best.pt"
+}

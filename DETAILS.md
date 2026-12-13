@@ -8,6 +8,21 @@ Scout a 2026 REBUILT match automatically from the webcast video. The output must
 
 Test match: Einstein Final 1, 2026 Championship, https://www.youtube.com/watch?v=EjF9we707DA. Red alliance: 4065, 4414, 1323. Blue alliance: 868, 2910, 2046. Final score: Blue 518, Red 456. Official per-period data: https://www.thebluealliance.com/match/2026cmptx_f1m1
 
+## Multi-venue match pool
+
+`configs/landmark_match_pool_v1.json` records a four-final pool selected from TBA:
+CA District Sacramento Final 1, CA District San Diego Final 1, Wisconsin State
+Championship Final 1, and Pacific Northwest District Championship Final 1. Sacramento
+was already stored by the teacher experiment; the other three videos are saved in
+`datasets/landmark_match_pool_v1/sources/`. Each file was opened with OpenCV after
+download: all are 1920×1080, with 5,135–12,871 frames. The public match links and
+YouTube source IDs are preserved in the config. No Claude calls or training happened
+while collecting this pool.
+
+This gives camera and venue variety for future evaluation and annotation. The videos
+are not human-labeled, so they must not enter detector or landmark training until
+their labels are checked. `track/final/` remains untouched as the answer key.
+
 ## Setup
 
 - Mac. Tools: `brew install yt-dlp ffmpeg`. Python env: `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt`. Use `.venv/bin/python` for every script.
@@ -36,7 +51,1223 @@ Test match: Einstein Final 1, 2026 Championship, https://www.youtube.com/watch?v
 | Labeled video | `.venv/bin/python render_labels.py track/clip_frames OUT_DIR_final OUT.mp4` | Large bold labels, 5 fps |
 | Score a run | `.venv/bin/python compare_runs.py track/final opus OUT_DIR_final sonnet` | Run names must be `opus`, `sonnet` or `haiku` (used for prices) |
 
+## Local dataset preparation
+
+### Published Haiku annotations
+
+`annotations/haiku_training_v1/` contains 4,156 allowlisted saved Haiku annotation
+records in 12 JSONL files (about 5.5 MB). The manifest records counts, file hashes,
+public sources, original extraction crops/cadence and proposal status. It includes
+the two main teacher runs, a single copy of the Einstein tracking audit, the SF
+frame proposals, and both appearance-coaching rounds. Raw transcripts, ledgers,
+API keys, images, videos, weights and absolute machine paths are excluded.
+
+These records preserve teacher uncertainty and include proposals that never passed
+training filters. In particular, hidden robot boxes must not become detector labels,
+and raw SF proposals must be replaced with the separately reviewed annotations.
+`export_haiku_annotations.py --out NEW_FOLDER` rebuilds the export from existing
+local data without API calls; it validates visible boxes, allowlists fields, checks
+for credential-like content and refuses to overwrite an existing directory.
+See the export's README for coordinate conversions and reproducibility limits.
+
+### Checked-frame dataset export
+
+`prepare_dataset.py` converts the existing tracking JSON into YOLO-format detection
+labels and cropped JPEGs. It does not call Claude, read `.env`, install a detector,
+or train a model. An offline-data environment needs only:
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -r requirements-data.txt
+.venv/bin/python prepare_dataset.py track/clip_frames track/final datasets/checked_clip_v1
+.venv/bin/python -m unittest -v test_prepare_dataset
+```
+
+Use Python 3.10 or newer for Pillow 12+. On this Mac, Homebrew Python is
+`/opt/homebrew/bin/python3`; the system `python3` was Python 3.9. The data requirements
+are separate because local data preparation does not need the Anthropic SDK.
+
+Restore the frames with the Setup commands first. If system FFmpeg is unavailable,
+`imageio-ffmpeg` in the data requirements supplies a binary; get its absolute path
+with `.venv/bin/python -c 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())'`
+and use that path in place of `ffmpeg` in those commands. Downloading the video and
+extracting frames do not use the Claude API.
+
+Default export behavior:
+
+- Crop full-frame 1920x1080 images to `(0, 110, 1920, 720)`, producing 1920x610 images.
+  Translate and clip boxes into that crop, then normalize center/width/height to 0–1.
+- Export only `visible=true` boxes. Hidden robots have estimated positions and are
+  excluded as detection targets. Visible, partially occluded robots remain included.
+- Use one `robot` class. Optional `--classes alliance` produces `robot_red` and
+  `robot_blue`; its team-to-alliance map is specific to the documented match.
+- Split sorted labeled frames into chronological 70/15/15 blocks. Exclude ten frames
+  at each boundary (`--gap-frames 10`), five on each side. For consecutive 5 fps labels
+  this removes two seconds per boundary. Sparse source labels produce larger time gaps.
+- Require every labeled frame's image, including excluded gap frames; fail rather
+  than silently shrink the dataset. Reject invalid visible boxes and image sizes.
+- Require a new output folder. Never overwrite existing datasets or source labels.
+
+Output contains `images/{train,val,test}/`, `labels/{train,val,test}/`, `data.yaml`,
+and `preview_train.jpg`, `preview_val.jpg`, `preview_test.jpg`. The previews draw boxes
+from the exported text labels, allowing coordinate conversion to be checked visually.
+`manifest.json` records source paths, source-label SHA-256 hashes, per-frame boxes,
+omitted hidden/outside-crop boxes, split membership, and image/box totals. Datasets
+are ignored by Git and can be recreated. The YAML contains an absolute dataset path;
+regenerate it when moving the dataset to another computer.
+
+The 123-frame answer key is a **pilot dataset**, with small evaluation blocks. A time
+gap reduces adjacent-frame leakage, but all blocks still show the same robots and
+venue. Evaluate on separate matches/venues before claiming generalization. Once a
+frame is used in training, do not report it as an independent answer-key test.
+Do not combine other model labels for these same images across different splits.
+
+Detection evaluation must count false positives and missed reference robots as well
+as box overlap. `compare_runs.py` is for the existing named-robot tracking output;
+it is not a detector precision/recall evaluator, and the dataset export is not a new
+tracking run. No model accuracy or inference cost is claimed for this preparation step.
+
+Pilot export `datasets/checked_clip_v1` (2026-11-01, existing answer-key labels,
+zero new API calls):
+
+| Split | Images | Visible robot boxes |
+|---|---|---|
+| Train | 81 | 472 |
+| Validation | 8 | 45 |
+| Test | 14 | 84 |
+| Excluded boundary gaps | 20 | Not exported |
+
+All 123 source label files contained 719 visible boxes and 19 hidden estimates;
+601 visible boxes remain after the split gaps. Previews were visually inspected.
+Four offline tests cover crop normalization, hidden/invalid boxes, split separation,
+exported labels/previews, missing-image rejection, and overwrite prevention. The
+existing answer-key video can be regenerated with `render_labels.py` using the
+restored clip frames; it is not a local model prediction.
+
+## Local detector training
+
+`train_detector.py` fine-tunes pretrained YOLO26n on the prepared one-class dataset.
+Install `requirements-train.txt` using `.venv/bin/pip`. Python 3.15.1, Ultralytics
+8.4.197, PyTorch 2.15.0 and torchvision 0.29.2 were used on the 16 GB Apple M5 Mac.
+Ultralytics is AGPL-3.0; review its licensing before incorporating this implementation
+into a differently licensed distributed application.
+
+```bash
+set -o pipefail
+.venv/bin/python -u train_detector.py --out runs/local_robot_v1 2>&1 | tee /tmp/auto-scout-train-v1.log
+.venv/bin/python evaluate_detector.py runs/local_robot_v1/weights/best.pt datasets/checked_clip_v1 runs/local_robot_v1_test
+```
+
+For assistants, run the training command as a background session and keep watching
+the log. The script prints a heartbeat every 25 seconds, including during model
+download and startup. Initial public weights are downloaded from Ultralytics GitHub
+releases. Training data stays local; optional online experiment integrations and
+telemetry are disabled. No Claude API calls or key are needed.
+
+Defaults: 40 epochs, 960-pixel square training inputs, batch 4, MPS GPU, seed 0,
+workers 0, early stopping patience 12. Validation uses only the validation block.
+Best checkpoint selection is based on validation fitness, never test performance.
+Horizontal and vertical flips are disabled; the default mosaic augmentation closes
+for the final ten epochs. PyTorch warns that some MPS operations are nondeterministic,
+so the fixed seed does not guarantee bit-for-bit reproduction. Pass `--device cpu`
+only if CPU training is intended. Use a new `--out` path for every run.
+
+Outputs under `runs/local_robot_v1/` include `weights/best.pt`, `weights/last.pt`,
+`results.csv`, plots, `args.yaml`, `provenance.json` (including dataset split details),
+and `environment.txt` with the installed package versions. Model weights and run
+artifacts are ignored by Git. Preserve them locally; a source checkout alone does
+not contain the trained model.
+
+`evaluate_detector.py` predicts on the test split at a fixed confidence threshold
+of 0.25 and measures one-to-one robot matching at IoU 0.3 and 0.5. It counts every
+unmatched reference as a false negative and every unmatched prediction as a false
+positive. Precision = TP/(TP+FP); recall = TP/(TP+FN). These are fixed-threshold
+detection metrics, not average precision or team identity accuracy. The evaluation
+outputs `metrics.json`, per-frame prediction/reference boxes, `preview.jpg`, and
+`predictions.mp4`. Orange boxes are predictions; green boxes are the answer key.
+The pilot video uses 5 fps, matching the consecutive test frames in this dataset.
+Evaluation wall time includes prediction setup, matching, and JPEG rendering, so
+it is not a standalone inference speed benchmark.
+
+`compare_runs.py` cannot score this one-class detector meaningfully: it requires
+known team numbers. Use the detection evaluator until tracking and team identity
+are implemented; do not assign names from the answer key to inflate an identity score.
+The test block contains only 14 images from the same match as training. Its scores
+do not establish performance on a new match or venue.
+
+### First trained baseline: local_robot_v1 (2026-11-01)
+
+Training stopped at epoch 23 after 12 epochs without improvement in validation
+fitness. The selected checkpoint is from epoch 11. The epoch timer reports 235 s;
+model startup and final validation add overhead. No new Claude calls were made.
+The checkpoint is `runs/local_robot_v1/weights/best.pt` (about 5.2 MiB).
+
+Held-out test results, confidence fixed at 0.25, 14 images and 84 reference boxes:
+
+| Box overlap requirement | Matched robots | Missed robots | Extra detections | Precision | Recall |
+|---|---|---|---|---|---|
+| IoU >= 0.3 | 83 | 1 | 10 | 89.2% | 98.8% |
+| IoU >= 0.5 | 75 | 9 | 18 | 80.6% | 89.3% |
+
+These are robot observations across frames, not 84 different robots. At the stricter
+threshold, a poorly localized prediction contributes both an extra detection and a
+missed reference. Visual inspection shows extra/overlapping predictions around the
+crowded central robots. The baseline detects most robots at loose overlap, but its
+precision and box placement still need work. No test-driven threshold tuning was done.
+
+Checked-in summary: `results/local_robot_v1.json`, including checkpoint/dataset hashes.
+Local visual artifacts: `runs/local_robot_v1_test/preview.jpg` and `predictions.mp4`;
+raw predictions and per-frame counts are in `metrics.json`. The training log is
+`runs/local_robot_v1/training.log`; training and evaluation source snapshots are also
+saved with the run. Eight offline tests pass for dataset export and detection matching.
+Next experiments should use more varied checked labels and a separate-match test,
+then add tracking and identity. This pilot does not yet meet the end-to-end scouting target.
+
+Sources: [YOLO26 model documentation](https://docs.ultralytics.com/models/yolo26/),
+[Ultralytics training/MPS documentation](https://docs.ultralytics.com/modes/train/).
+
+## Autonomous path animation
+
+### Distant SF robots: camera adaptation (2026-11-05)
+
+The previous SF demo was downsampled to 480p and started during setup, so it lost
+fine robot detail and did not cover the correct autonomous window. The replacement
+uses a short original 1920x1080 public webcast section (12515..12545 seconds in
+`teZtwE8bQqU`), the main-field crop y=300..720, and approximate auto start at local
+second 8, checked against the broadcast clock. This source is the official webcast,
+not a TBA-provided match link. `configs/san_francisco_qm7_native_camera.json` selects
+the local adapted checkpoint and camera-specific tracker thresholds of 0.25. Other
+cameras keep v1 and their existing thresholds.
+
+Simply using 1920 inference reduced validation performance, and overlapping tiling
+did not improve the old-camera validation sample. These experiments remain diagnostic
+scripts (`benchmark_distant.py`, `distant_detector.py`), not the app default. Instead,
+Haiku proposed native full-frame SF labels using the same approved $2 ledger. The
+agent reviewed the visible robots, corrected missed boxes and empty-floor boxes, and
+recorded the annotations in `configs/sf_distant_reviewed_boxes.json`. Raw uncertain
+Haiku labels were excluded. No robot is labeled when fully hidden behind a hub.
+
+`export_distant_dataset.py` combines the original 81 training images with five new
+SF frames, repeated six times for sampling weight (not 30 independent examples).
+One separate SF frame validates and one tests. `train_detector.py` fine-tuned v1 for
+18/20 epochs, stopping early and selecting epoch 6. The model and training log are
+in `runs/local_robot_distant_sf_v1/` and `logs/local-robot-distant-sf-v1.log`.
+
+At fixed confidence 0.25 / IoU 0.5, the reserved SF test frame retains all 5 visible
+robots while extra detections drop from 4 to 1. In the rebuilt 200-frame tracking
+demo, all 14 far-side observations across seven reviewed timestamps match, including
+4/4 far-side observations on the two times excluded from training, with no extra
+far-side detections. Those two times match all 10 visible robots, with one duplicate.
+These are small same-camera, agent-reviewed checks, not independently human-verified
+ground truth or proof about every frame. `evaluate_distant_tracking.py` exports the
+timestamp-by-timestamp counts.
+
+The combined 15-image test has 75 TP / 6 FP / 14 FN versus the baseline's 79 / 23 / 10
+at IoU 0.5. Because the adapted model loses recall on the old Einstein camera, it is
+used only by the SF profile. The original v1 remains the global default. Shared round
+API spending is $0.0420565 plus the retained $0.05 uncertain reservation, within $2.
+The new native demo, score files and measured limitations are linked in
+`results/distant_sf_v1.json`. Generated videos and checkpoints remain local and ignored.
+
+### Local visual memory (2026-11-15)
+
+`auto_paths.py --teams ROSTER --visual-memory` now runs an offline forward memory
+pass before backward team naming. Each state keeps a spatial HSV appearance
+signature, motion, size and repeated bumper-color votes. One-to-one assignment
+rejects ambiguous matches; losses of at least 0.5 seconds require stronger
+appearance agreement. States expire after two seconds. Hidden position estimates
+are dashed, excluded from `frames[].robots`, and never scored as detections.
+Later repeated OCR/accepted identity evidence names the compatible earlier path.
+Unknown robots remain in debug rather than receiving forced names.
+
+The output is `memory/teams/animation.html`; root and `teams/` retain the original
+anonymous and OCR-only results. The tracking video retains raw detector IDs and
+the viewer says so. The trained appearance metric is used when
+`runs/memory_appearance_v2/appearance.npz` exists; otherwise spatial histograms
+work without learned weights. `--memory-appearance FILE` selects it explicitly.
+
+```bash
+# Offline appearance training from accepted teacher/OCR tracks, not the answer key.
+.venv/bin/python train_memory_appearance.py --paths runs/haiku_identity_round2/paths.json --video einstein_final_1.mp4 --out runs/my_memory_metric
+# Glendale profile selects the camera-specific locally trained detector.
+.venv/bin/python auto_paths.py datasets/scout_VZCS8a4rRn0/source.mp4 --calibration configs/glendale_qual5_camera.json --teams 9772,9696,3328,5089,11024,3501 --blue-teams 9772,9696,3328 --red-teams 5089,11024,3501 --visual-memory --out runs/my_glendale_memory
+```
+
+The expanded appearance set has 159 training crops and 67 later same-track test
+crops: 65/67 agree with their pseudo-labels. This is not independent identity
+accuracy. The final Einstein memory replay retains 229/229 correct matched names
+and 39.4% reference coverage. A trial with weaker long-gap matching introduced
+five wrong names and was rejected; stricter appearance matching removed them.
+A birth filter that reduced coverage was also rejected and corrected using
+repeated later identity anchors. Full occlusions and similar-looking teammates
+remain limitations; this is not complete six-robot match tracking.
+
+Additional Glendale training used 12 public-video frames proposed by Haiku and
+visually reviewed by the coding agent (`configs/glendale_teacher_review.json`).
+Eight independent training frames are sampled four times each alongside the
+original dataset; two frames select the checkpoint and two are held out. After
+20 epochs, the held-out Glendale counts at IoU 0.5 improve from 9 true positives,
+4 false positives, 3 misses to 12 true positives, 0 extras, 0 misses. These are
+only two nearby same-camera frames with agent-reviewed labels, not an independent
+human benchmark. Across all 96 original-plus-Glendale test boxes, the new model
+has 82 matches, 12 extras, 14 misses versus 83/23/13 before. Therefore the original
+Einstein checkpoint stays the default; Glendale uses its own profile/checkpoint.
+Videos, datasets and weights remain local and ignored by git.
+
+The user raised the shared coaching cap from $2 to **$4 total**. All additional
+labels and the two final temporal reviews use that same locked ledger in
+`datasets/identity_coach_v1/ledger.json`, including the retained $0.05 uncertain
+reservation. `review_local_memory.py --round 1|2 --execute` samples different
+temporal pairs in two separate Haiku requests. Reviews are fallible supplemental
+opinions; they do not replace scoring against `track/final/`. Paid labeling via
+`prepare_glendale_teacher.py --execute` requires cost/cap approval first.
+
+Final Glendale output: `runs/glendale_local_memory_final/memory/teams_alliance/`.
+Providing the two alliance rosters resolves all six names, including the partly
+hidden 3328, through existing color/leftover deduction. Both final Haiku reviews
+rate the result mixed, with no confirmed swaps and some visibility uncertainty.
+The coding agent checked full-resolution video time 24 s: visible 3501 and 5089
+bumper numbers agree with the adjacent named boxes. This is a spot check only.
+See `results/local_visual_memory_v1.json` for scores, review text, spending and
+artifact paths. All 56 unit tests pass.
+
+### Direct Haiku path comparison (2026-11-15)
+
+`haiku_path_demo.py` tracks the public Glendale Qualification 5 clip directly with
+Haiku 5.5, at 5 fps for the same video interval 6–26 seconds as the local demo.
+It supplies the current/previous images, prior predicted state and actual alliance
+rosters; it does not supply the local model's predictions or Glendale reference
+labels. The existing backward pass then votes over later bumper reads. Both runs
+share the same approximate field calibration, so differences in paths do not
+establish field-position accuracy.
+
+```bash
+# Paid, after approval: estimated $0.10–$0.25; shared existing $4 cap.
+.venv/bin/python -u haiku_path_demo.py --execute 2>&1 | tee logs/glendale-haiku-demo-v1.log
+# Offline rebuild, including synchronized video + field animation:
+.venv/bin/python haiku_path_demo.py --render-only
+```
+
+Outputs are in `runs/glendale_haiku_demo_v1/`: `demo.mp4` combines labeled video
+and the field pane; `animation.html` provides synchronized interactive playback;
+`forward/`, `backward/`, and `teacher/` retain prediction provenance. Hidden
+positions are estimated, not observations. Invalid responses are quarantined;
+API failures stop without automatic retries and retain uncertain reservations.
+The shared ledger and per-run billing summary record actual charges. The optional
+held-out spot check uses only the video-time-25-second test image with existing
+agent-reviewed boxes; it is neither a human identity benchmark nor an independent
+venue evaluation. `track/final/` is for Einstein, so it cannot score this match.
+
+The completed 100-frame run cost $0.04716, bringing the shared recorded ledger to
+$0.09934 plus its retained $0.05 reservation. No frames were quarantined. On the
+single held-out video-time-25-second frame, Haiku matched 5/6 reference boxes with
+no extra detections at IoU 0.5; the Glendale-specific local model matched 6/6 on
+that same frame. Haiku missed the partly hidden blue 3328 in most of the clip.
+The backward pass changed 35 names, so six roster entries must not be treated as
+six verified identities. A full-resolution spot check at video time 24 s confirms
+the displayed 3501/5089 bumper numbers. See `results/glendale_haiku_demo_v1.json`.
+
+### Haiku appearance coaching experiment (2026-11-05)
+
+The user approved a new **$2 total cap** for identity coaching. `coach_identity.py`
+uses saved public Einstein match crops and the existing `start/robot_looks.json`
+descriptions, without sending the checked answer key. It asks for identities from
+two separate temporal crop groups per track; round 2 selects sharper crops from
+temporal bins. Requests use Haiku only, disable automatic retries, cache responses,
+and reserve $0.05 before each request in a locked ledger. An interrupted request
+retains its reservation. Both rounds and optional detector grading share that ledger.
+The earlier documentation had reversed the Einstein alliance rosters; blue is
+868/2910/2046, red is 4065/4414/1323, as recorded in `track_llm.py`.
+
+```bash
+# Paid: run only after cost/cap approval. These are the recorded pilot inputs.
+.venv/bin/python coach_identity.py --out datasets/identity_coach_v1 --round 2 --base-evidence runs/team_paths_free_evidence_pixels_v1/replayed_color_evidence.json --execute
+# Offline: train a small local appearance gallery from the accepted identities.
+.venv/bin/python train_identity_gallery.py --named-paths runs/haiku_identity_round2/paths.json --crops runs/team_paths_free_evidence_pixels_v1/ocr_crops --out runs/local_identity_gallery_v1
+```
+
+Round 1 at a 0.9 teacher-confidence gate did not increase coverage. Round 2's
+offline replay used the existing resolver's 0.8 gate and still required two
+supporting crop groups. `compare_runs.py` and `evaluate_team_paths.py` measured
+229/229 correct identities on matched boxes versus 224/224 before. Coverage rose
+from 38.6% to 39.4% of 581 visible reference observations; four teams were resolved,
+including 2910. This is a small same-match experiment, with two remaining teams
+unresolved. It does not establish generalization or complete scouting accuracy.
+
+The local HSV spatial appearance gallery used 49 training crops and 47 held-out
+crops from accepted tracks (2046, 2910, 4065, 4414). It agreed with their pseudo-labels
+on 46/47 held-out crops (97.9%). This is same-track teacher/OCR-label agreement,
+not independent team accuracy: unseen teams, background cues, and varying views
+remain untested. Its `gallery.npz` and `metrics.json` are in
+`runs/local_identity_gallery_v1/`. It remains experimental and is not wired into
+automatic identity assignment.
+
+`--grade --execute` asks Haiku to review four local detector frames separately.
+The first grader version mixed original and resized coordinates and produced one
+truncated response, so it is excluded from numerical conclusions. The corrected
+version sends matching image/box coordinates and structured responses. Teacher
+opinions supplement the checked answer-key scores; they do not replace them.
+
+Final recorded pilot spend: **$0.0311586**, plus a retained **$0.05 reservation**
+for the interrupted request, within the approved $2 total cap. The corrected teacher
+review flagged possible duplicates/background detections and misses in four frames;
+these are qualitative diagnoses, not detection truth. See
+`results/haiku_identity_coaching_v1.json`. No training or paid job remains running.
+
+### Team-number paths
+
+Add `--teams COMMA_SEPARATED_ROSTER` to `auto_paths.py` to run local bumper OCR
+after tracking. The release launcher source also accepts this flag. This feature
+requires macOS Apple Vision/Swift; it adds no paid requests. Existing v0.1.0 release
+downloads predate this change.
+
+For saved detections, run:
+
+```bash
+.venv/bin/python team_paths.py runs/auto_paths_youtube_demo/paths.json --video einstein_final_1.mp4 --teams 868,2910,2046,4065,4414,1323 --blue-teams 868,2910,2046 --red-teams 4065,4414,1323 --out runs/my_team_paths
+```
+
+The video must be the original full-frame source at the same timeline/resolution.
+`team_paths.py` samples crops no more often than every 0.5 seconds per anonymous ID.
+`read_team_numbers.swift` reads text locally. Exact roster numbers and unique
+two-or-more-digit roster fragments (for example `13` for 1323 only when no other
+roster team contains it) at confidence >=0.8 count, with at least two distinct crop
+times. Supplying both three-team alliance rosters enables repeated high-confidence
+bumper-color evidence, but color never names a robot alone: it can only join a close
+same-color fragment to an OCR anchor, or infer the third team when exactly one
+same-color unresolved track remains after the other two teams are anchored. Supported
+competing numbers reject the whole track; overlapping fragments claiming one team
+reject that team's grouping. This guards some errors but repeated OCR mistakes and
+unobserved tracker swaps can still cause incorrect assignments. OCR reads are evidence,
+not verified identities.
+
+`animation.html` and MP4/GIF show one path per resolved team. `debug/` keeps the
+original anonymous paths and video; the video retains anonymous labels. `paths.json`
+records source IDs, unresolved counts and conflicts, while `evidence.json`,
+`crop_manifest.json` and `ocr_crops/` expose every number read for review.
+Observed paths remain solid. Gaps up to two seconds with displacement <=20 field
+percentage units per second use dashed straight estimated joins. Longer gaps remain
+unknown; no positions are fabricated there. The six-team roster alone does not infer
+an unreadable number. `--evidence` reuses saved reads without rerunning Vision.
+
+**Free-evidence v3 check (2026-11-05):** unique partial reads, repeated bumper-color
+filtering, close same-color fragment joins, and the strict leftover-team rule were
+implemented locally. A replay against the checked Einstein clip used the saved Vision
+reads plus 221 newly measured color observations: it still resolved 2046, 4065 and
+4414, with 224/224 matched identities correct and 38.6% named-reference coverage.
+No candidate met the strict join/leftover conditions, so coverage did not increase.
+This is intentional: the rules must not manufacture names merely to improve a metric.
+The measured record is `results/team_paths_v3_free_evidence.json`; new API cost $0.
+
+The joined-path matcher uses up to half a second of recent motion to reconnect
+fragments across gaps up to two seconds. A link must be the unambiguous best match
+in both directions and have matching bumper-color evidence. The whole chain must
+remain free of overlapping time ranges and competing team identities; OCR-conflicted
+tracks are excluded. An anchor anywhere in a chain can name earlier and later pieces.
+Color is now collected on every local OCR run. Without explicit alliance rosters,
+repeated OCR plus color can establish an anchor's alliance for continuation; the
+third-team deduction still requires a complete three-team roster, two other teams
+actually visible at the same timestamps, and spatially separate observations.
+
+`path_stitching.py` fills only bounded short gaps between observations, without
+extrapolating before or after a path. JSON points carry `estimated: true`; the HTML,
+MP4 and GIF show dashed estimated segments and hollow estimated markers. Original
+anonymous fragments remain available in `debug/`. This improves path continuity,
+not the detector's ability to see an occluded robot.
+
+Replay on Glendale Q5 reconnects track 7 to team 3501's tracks 39 and 72. Its path
+changes from 128 observed points to 172 observed points plus 20 estimated points.
+This is visually reviewed illustration, not independently scored identity accuracy.
+The Einstein answer-key replay remains 229/229 correctly named matched observations
+and 39.4% named-reference coverage; interpolation does not count as new detections.
+New outputs: `runs/glendale_qual5_combined_paths_v2/` and
+`runs/einstein_combined_paths_v2/`. New API cost $0. The release builder includes
+the new stitching module; the existing published release has not been replaced.
+
+Four additional offline tests check fragment merging, independent votes, conflicting
+numbers and simultaneous duplicate team assignments; all 32 tests pass.
+
+Demo result: `runs/team_paths_v2/` sampled 238 crops and resolved 2046 (IDs 1/20),
+4065 (ID 8) and 4414 (ID 7). The other three teams remain unresolved. Against 100
+answer-key timestamps, 224 of 226 named detections matched at IoU >=0.3 and all 224
+had the correct identity. Correct named coverage was only 224/581 visible reference
+boxes (38.6%); accuracy on resolved boxes alone must not be advertised as full tracking
+accuracy. `evaluate_team_paths.py` exported the run and invoked `compare_runs.py`;
+metrics and comparison are in `runs/team_paths_v2_score/`. New API cost: $0.
+The launcher source selects the demo roster automatically on macOS and opens the team
+pane; other interactive runs can enter a roster. The existing downloadable release
+has not been replaced.
+
+`auto_paths.py` accepts a YouTube video link or a local video and produces an
+autonomous-window tracking video and a 2D path animation. It uses the preferred
+local v1 detector plus ByteTrack, not Claude. Install `requirements-paths.txt`.
+The trained weights are ignored by Git: pass `--weights` to an existing local
+checkpoint, or use the default `runs/local_robot_v1/weights/best.pt`.
+
+```bash
+# Documented match: includes an approximate camera preset and start at video 5.5 s.
+.venv/bin/python auto_paths.py 'https://www.youtube.com/watch?v=EjF9we707DA' --out runs/my_auto_paths
+
+# Existing video, explicit calibration, optional answer-key comparison:
+.venv/bin/python auto_paths.py einstein_final_1.mp4 --calibration configs/einstein_final1_camera_v2.json --out runs/my_local_paths --reference track/final
+
+# Other camera: prepare a clickable reference image, then export camera.json.
+.venv/bin/python auto_paths.py 'YOUTUBE_URL' --prepare --auto-start VIDEO_SECONDS --out runs/camera_setup
+# Open runs/camera_setup/calibrate.html, select four matched floor landmarks,
+# set their field percentages and the camera crop, and download camera.json.
+.venv/bin/python auto_paths.py runs/camera_setup/source.mp4 --auto-start VIDEO_SECONDS --calibration /path/to/camera.json --out runs/calibrated_auto
+```
+
+Every output directory must be new. Default autonomous duration is 20 s, sampled
+at 10 fps; `--auto-start` and `--duration` select the video window. There is no
+automatic match-clock reading or replay/camera-change detection in this utility.
+For an unknown YouTube link, a start time and camera calibration are required;
+the built-in preset is selected only for video ID `EjF9we707DA`.
+
+Output files:
+
+- `animation.html`: offline canvas pane with play/pause, scrubber, speed, trail-length,
+  and track visibility controls; paired with `tracking.mp4` for video evidence.
+- `paths.mp4`, `paths.gif`, `paths_preview.png`: rendered 2D animation and still.
+- `paths.json`: timestamped detections, full-frame boxes, normalized positions,
+  anonymous track IDs, calibration, input/model hashes and optional reference scores.
+- `calibration.json`, `calibration_preview.jpg`, `bytetrack.yaml`: run configuration.
+- `calibrate.html` from preparation mode: click four coplanar floor landmarks and
+  enter their matching normalized top-down coordinates to export a calibration file.
+
+The pane and exported video/GIF draw two color-coded hubs/baskets and four ramps
+as static schematic landmarks, with a center line and robot paths overlaid. No fuel
+is drawn in the 2D pane (the original video naturally still shows fuel). The same
+`field_elements` metadata in `paths.json` supplies both renderers. These are illustrative
+normalized footprints, not surveyed dimensions, obstacle collision checks, or a change
+to the camera calibration. Hub/bump arrangement follows the
+[FIRST manual sections 5.4 and 5.5](https://firstfrc.blob.core.windows.net/frc2026/Manual/HTML/2026GameManual.htm).
+
+`--render-paths PATHS_JSON --out NEW_DIRECTORY` re-renders saved coordinates using
+the current field drawing. It copies the existing tracking video and calibration
+assets when present, does not load a model, and makes no download or API requests.
+Existing output folders are preserved. The field-element demonstration is saved
+under `runs/auto_paths_field_elements_v2/`; its tracks and video detections are identical
+to `runs/auto_paths_youtube_demo/`. The 200-frame, 10-fps export and absence of fuel
+elements were verified, and all 28 existing tests pass.
+
+The homography maps each bounding box's bottom center to normalized field percentages
+(0–100 on each axis), not meters. Four image/field correspondences must be in matching
+convex order. The demonstration preset comes from the rough neutral-zone polygon in
+`start/prematch_labels.json`; it is explicitly approximate, not surveyed geometry.
+Only use it for that fixed camera. Camera motion, robot heights and occlusion can
+distort projected positions. Out-of-field projections are omitted rather than clamped.
+
+ByteTrack runs on the cropped field view at detection confidence 0.1, with new-track
+threshold 0.4 and a one-second lost-track buffer. IDs are anonymous observations,
+not verified team numbers. Occlusions, false detections and association errors can
+create more than six IDs. Tracks with fewer than three projected observations are
+omitted by default. Trails break across gaps >0.6 s or jumps >25 normalized units;
+the viewer does not join those gaps into an invented continuous path.
+
+Checkpoint test on 2026-11-02: actual YouTube download, 200 frames over video seconds
+5.5–25.5, 20-second animation. There were 23 observed IDs, 19 with in-field points,
+and 16 displayed tracks after filtering; 41 observations projected outside the field.
+This demonstrates the end-to-end utility, not reliable six-robot identity tracking.
+Against 100 matching answer-key timestamps at IoU 0.5: 515 TP, 46 FP, 66 FN,
+91.8% precision and 88.6% recall. At IoU 0.3: 549 TP, 12 FP, 32 FN (97.9% precision,
+94.5% recall). Those scores measure tracked boxes, not 2D-position accuracy. No field
+ground truth exists here, and `compare_runs.py` requires team names, so the utility
+uses the anonymous detection evaluator instead. Twenty-eight offline tests pass.
+
+Example artifacts are in `runs/auto_paths_youtube_demo/`; run log is
+`/tmp/auto-scout-youtube-path-demo.log`. A local-file test caught a PIL list-color
+rendering error, which was fixed before the successful YouTube test. Calibration
+preparation was exercised on the saved video. Browser checks confirmed field drawing,
+play/pause, speed selection, track visibility and the pane's time slider. Video
+scrubbing did not follow the slider in the local HTTP preview; synchronized seeking
+still needs verification with a server that supports video byte ranges.
+
+Sources: [Ultralytics tracking](https://docs.ultralytics.com/modes/track/),
+[OpenCV homography](https://docs.opencv.org/4.x/d9/dab/tutorial_homography.html).
+
+## Desktop app (2026-12-13)
+
+`app/` is a cross-platform desktop front end for the local identity → map pipeline. No Claude calls.
+
+| File | Role |
+|---|---|
+| `app/main.py` | Starts the backend on a free 127.0.0.1 port, opens a native window with pywebview (`--browser` for the default browser, `--no-window --port N` for server only). Closing the window stops a running job. |
+| `app/backend.py` | Standard-library HTTP server: serves `app/ui/`, serves `runs/` with byte ranges (reuses `serve_runs.RunHandler`), and a JSON API. Jobs run one at a time as subprocesses of the same interpreter, with output in `logs/app_<name>.log`. |
+| `app/ui/` | Plain HTML/CSS/JS (no build step): **Maps**, the map viewer (the run's own `animation.html` in a frame), **New map** and **Jobs**. |
+| `app/build_macos.sh` | Builds `dist/Auto Scout.app`: Info.plist, icon (`app/make_icon.py` → `.icns`), a compiled Swift launcher (`app/macos_launcher.swift`) and an ad-hoc signature. |
+| `app/launch_windows.bat`, `app/launch_linux.sh` | Windows and Linux launchers; `--install` adds a Linux menu entry. |
+| `requirements-app.txt` | `pywebview`, `scipy`, `pillow`. |
+
+API: `GET /api/state` (matches = `configs/identity_*.json`, calibrations = `configs/*camera*.json`
+with `image_points`, videos = `*.mp4` in the repo root, identity runs, maps, jobs), `POST /api/jobs`,
+`GET /api/jobs/<id>`, `POST /api/jobs/<id>/cancel`, `POST /api/share` (writes
+`runs/<map>_share.zip` with `animation.html`, `team_boxes.mp4`, `paths.mp4`, `paths.json`,
+`calibration_check.jpg`) and `POST /api/reveal`. POSTs from another web origin get 403. Names must
+match `[A-Za-z0-9][A-Za-z0-9_-]{0,60}`, and existing output folders are never overwritten.
+
+A **New map** job is `consistent_ids.py local` → `consistent_ids.py solve` → `gap_bridge.py` →
+`identity_paths.py`. With **Reuse**, only the bridge (if that run has none) and the map steps run.
+Finished folders get an `app_run.json` recording the inputs. Maps whose `identity_note` comes from
+`consistent_ids.py`, or with `app_run.json`, are listed first; older experiment maps are folded away.
+
+### Scout a match (2026-12-13)
+
+Any REBUILT match video, end to end, local and free:
+
+1. `scout_match.py prepare --name N --source URL_OR_FILE` downloads with yt-dlp (1080p max) or copies
+   the file to `matches/N/video.mp4`. It cuts the overlay band (x 400-1520, y 0-230) at 1 fps and reads
+   every text token with `read_overlay_tokens.swift` (Apple Vision; compiled once to `bin/`). In
+   `parse_tokens`, the clock is an `m:ss` token within 120 px of center; the scores are large 1-3 digit
+   tokens 50-230 px from center; the team numbers are the 2-5 digit runs 175-540 px from center below
+   y 70 (logos add stray letters). The teams are the most common triple per side. **Auto start** is 1 s
+   before the clock first shows 0:19 (it shows 0:20 until 19 s remain), refined at 5 fps. On Einstein
+   this gives 6.4 s; the repo's older 5.5 s was a pre-match frame. NorCal QM3 gives 6.0 s. It writes
+   `timeline.json` (clock and scores per second), `frames/` (5 fps, 1920x1080, from auto start, 165 s)
+   and `match.json`. Both test videos read all six teams correctly; the prepare step takes about 40 s
+   plus the download.
+2. Calibration: `field_calibration.py` lists 11 REBUILT floor landmarks (7 core, 4 optional) with manual
+   coordinates. The app shows a frame with a 4x magnifier; you click them in order or skip hidden ones,
+   and every click refits the homography and redraws the field on the frame (fit error per landmark in
+   inches). `default_crop` sets the detector region from 130 px above the projected far guardrail down
+   to the broadcast split at y 720. NorCal QM3, clicked from zoomed views: worst landmark 2.8 in.
+   You can also reuse another calibration from the same venue and camera.
+3. `scout_match.py config` (or **Start scouting**) writes `matches/N/match_config.json`: frames,
+   `t0` = auto start, crop, roster and detector `runs/temporal_multicamera_v1` (multi-venue). Then
+   `consistent_ids.py local/solve` → `gap_bridge.py` → `identity_paths.py` (auto window) →
+   `scout_report.py`.
+
+`scout_report.py` projects every named box for the whole match and reports per robot:
+
+- **Auto (0-20 s):** start position in Lovat terms, whether it left the alliance zone (past its hub's
+  far face) and reached the center line, crossings and distance seen.
+- **Teleop (23-163 s):** share of visible time in its own zone, the neutral zone and the opponent's
+  zone, hub-line crossings split into trench and bump, distance seen, and how visible it was.
+- **Alliance scores** after auto (+3 s) and final, from the overlay.
+- `lovat_draft`: START_MATCH plus CROSS events with LEFT/RIGHT_TRENCH/BUMP. Left and right are from the
+  robot's own driver station: blue's left is the far side of the main camera, red's left is the near side.
+  It is only a draft and is not uploaded.
+
+Crossings: a pass through either hub's 47 in column between two sightings at most 4 s apart. It is
+"seen" if they are at most 0.6 s apart, otherwise "guessed". Single-frame jumps over 70 in are dropped.
+Not measured yet: fuel per robot, intake, defense quality and climbs. Use official data for climbs.
+Moves faster than about 21 ft/s (250 in/s) are ignored in distance, crossings and the drawings. They
+come from a name briefly sitting on the wrong robot.
+
+**First end-to-end run through the app (NorCal QM3, from the YouTube link):** download plus overlay
+took 36 s and read all six teams and auto start 6.0 s. Calibration from 7 clicks: worst 2.8 in.
+Scouting took about 13 min (appearance training was slower on this match: 4,914 crops). The overlay
+gave final 246-571 and 46-130 after auto. Robots were visible 40-86% of teleop. 2204 was never named
+during auto, so its auto fields say "unknown". Naming is weaker at this venue than at Einstein
+(about 63% of full-match boxes named in the earlier NorCal run).
+
+**Why naming takes ~8 min now (it was ~1 min for the old auto map).** The old `auto_paths.py` ran the
+detector on the 20 s auto window only (about 100 frames). `consistent_ids.py` names robots over the
+whole match (about 830 frames), because bumper reads and appearance from later in the match are what
+make names consistent. Einstein timings: tracking 60 s, bumper OCR 90 s, **appearance training 310 s**,
+solve 3 s, gap bridge 14 s, map 13 s. Shorter training: 800 steps took 225 s and scored 588 correct /
+0 wrong (vs 595 / 0); 400 steps took 106 s and scored 563 / 15 wrong / 2 switches. The app's
+**Quicker naming** box uses 800 steps; the default stays 1200.
+
+**Why the Mac app has a compiled launcher.** macOS blocks a shell-script `.app` from reading
+`~/Documents` (where this repo lives) and does not ask, so it exited at once. The Swift launcher is
+a real app binary: macOS can ask once for folder access, and the Python child shares the permission.
+Unsigned apps also do not launch, so the build adds an ad-hoc signature (`codesign -s -`). The app
+points at this project folder; if you move the folder, build again.
+
+**Cross-platform status.** The backend, UI and pipeline are plain Python and HTML. pywebview uses
+WebKit on macOS, Edge WebView2 on Windows and GTK or Qt WebKit on Linux, and falls back to the
+browser. Not yet tested on Windows or Linux. One step is still Mac-only: bumper OCR
+(`read_team_numbers.swift`, Apple Vision) inside `consistent_ids.py local`. The **Reuse** path and
+the map viewer need no OCR. A portable OCR backend (for example PaddleOCR or EasyOCR) would be the
+next step for naming robots from scratch on Windows or Linux. Packaging the Python environment
+itself (PyInstaller) is not done; the launchers use the project's `.venv`.
+
+## Consistent team identity (2026-12-12)
+
+**Problem.** Team names on robots were inconsistent: the local pipelines (`team_paths.py`,
+visual memory, the temporal student) only name a tracker ID that has its own repeated bumper
+reads, so most boxes stay unnamed. Over the full Einstein match the old pipeline names 15% of
+robot boxes and only 3 of 6 teams. Claude-per-frame tracking is consistent but costs money,
+and swapped 868/2910 at lower prices.
+
+**Approach** (`consistent_ids.py`, `identity_metric.py`, `identity_solver.py`; all local, $0):
+
+1. **Tracklets.** Local detector + ByteTrack with a short buffer. Tracks are usually pure: on the
+   checked clip, giving each track its true majority name would cover 96% of boxes; only three
+   tracks jumped between robots.
+2. **Local evidence for every box.** Apple Vision bumper OCR (exact roster numbers only) and
+   bumper color (red/blue pixel share in the lower half of the box).
+3. **Per-match appearance model, no labels.** ResNet18 (ImageNet start; layer3/layer4 + a small
+   head trained) learns from the match itself: two crops of one track a few seconds apart are the
+   same robot; robots seen in the same frame are different robots. Nothing else is assumed.
+   Generic ImageNet features separated same-alliance robots only ~50% of the time (chance 33%);
+   the per-match model got 100% (red) and 95.5% (blue) leave-one-track-out on the checked clip.
+   About 6 minutes on Apple MPS.
+4. **Global solver.** Each track is cut where its per-box evidence switches team for a sustained
+   stretch (Viterbi, switch penalty) and at gaps over 0.5 s (ByteTrack re-finding "its" robot after
+   a loss is where it jumps objects). Then one integer program names every piece at once: one team
+   or unknown per piece; no team on two pieces seen at the same time, or too far apart for one robot
+   to drive between (900 px/s + 160 px); the wrong alliance's bumper color is penalized; exact bumper
+   reads add evidence. Teams never read anywhere start without an appearance centroid and are found
+   by elimination (the only same-colored robot left), then learn a centroid. Four rounds of
+   self-training. Boxes that suddenly grow to 1.8x their track's nearby size (two robots in one box)
+   stay unnamed.
+5. **Optional Claude keyframes** (`label` stage, paid, capped by `--cap` on
+   `datasets/consistent_ids_ledger.json`): Claude names numbered detector boxes on sparse frames;
+   names add evidence but never override the constraints.
+
+```bash
+# Free: track, read bumpers, train the per-match appearance model, solve, and score if the config has a reference.
+.venv/bin/python -u consistent_ids.py solve --match configs/identity_einstein_f1.json --out runs/my_identity 2>&1 | tee logs/my-identity.log
+# Full-match check without an answer key: hide bumper reads one quarter at a time.
+.venv/bin/python evaluate_identity_holdout.py --match configs/identity_einstein_f1.json --run runs/my_identity
+# Labeled video (green = checked reference boxes where they exist).
+.venv/bin/python render_identity_video.py --match configs/identity_einstein_f1.json --predictions runs/my_identity/predictions --reference track/final --out runs/my_identity/identity_full_match.mp4
+# Optional paid evidence (after cost approval): Claude names boxes every 2 s.
+.venv/bin/python -u consistent_ids.py label --match configs/identity_einstein_f1.json --out runs/my_identity --model claude-haiku-5-5 --every 2 --cap 1 --execute
+.venv/bin/python -u consistent_ids.py solve --match configs/identity_einstein_f1.json --out runs/my_identity --use-keyframes
+```
+
+**2D auto-path map with these names** (`identity_paths.py`): projects every named box through the
+camera calibration into the existing auto-path viewer, one path per team, short gaps dashed, and a
+synchronized `team_boxes.mp4`. Einstein auto (5.5–25.5 s) now shows all six teams; the previous
+team map showed four. Free; uses the approximate demo calibration.
+
+```bash
+.venv/bin/python identity_paths.py --match configs/identity_einstein_f1.json --run runs/my_identity --calibration configs/einstein_final1_camera_v2.json --video einstein_final_1.mp4 --start 5.5 --duration 20 --out runs/my_identity_map
+.venv/bin/python serve_runs.py   # open http://127.0.0.1:8766/my_identity_map/animation.html
+```
+
+A match config gives the extracted frames folder (`f_%04d.jpg`), `t0`, `fps`, main-camera `crop`,
+the two alliance rosters, and optionally `weights`, `looks` (robot descriptions for Claude) and a
+`reference` folder. For a new match, extract frames with
+`ffmpeg -i source.mp4 -vf fps=5 -q:v 2 -start_number 0 FRAMES/f_%04d.jpg`.
+`configs/identity_norcal_qm3.json` is an example; its checkpoint reference
+(`configs/identity_norcal_qm3_checkpoints/`) is the earlier agent-reviewed NorCal checkpoints
+converted to full-frame pixels. Outputs: `predictions/f_XXXX.json` (answer-key format plus
+`track` and `margin`), `predictions_summary.json` (every piece, its team and margin),
+`score.json`, `holdout_score.json`. `score_identity.py` scores any prediction folder: geometry-only
+one-to-one matching at IoU 0.3, then correct / wrong / unknown / missing per visible reference box.
+
+**Results** (`results/consistent_ids_v1.json`; videos and table in `runs/consistent_ids_report/index.html`
+via `serve_runs.py`):
+
+Einstein clip, mentor-checked answer key (5.5–30 s, 123 frames, 719 visible boxes):
+
+| Method | Correct | Wrong | Unknown | No box | Name changes |
+|---|---:|---:|---:|---:|---:|
+| New, local_robot_v1 detector | 595 | 0 | 30 | 94 | 0 |
+| New + gap_bridge.py (trench passes) | 644 | 0 | 30 | 45 | 0 |
+| New, temporal_multicamera_v1 detector | 611 | 14 | 29 | 65 | 7 |
+
+Same 100 frames as the previous runs (581 visible boxes):
+
+| Method | Correct | Wrong | Unknown | No box |
+|---|---:|---:|---:|---:|
+| Previous best (temporal student + OCR paths) | 379 (65%) | 0 | 178 | 24 |
+| Combined paths v2 | 229 (39%) | 0 | 320 | 32 |
+| **New, local_robot_v1 detector** | **479 (82%)** | **0** | 28 | 74 |
+| New, temporal detector | 488 (84%) | 12 | 22 | 59 |
+
+The temporal detector's wrong names are boxes that straddle or merge two overlapping robots
+(checked visually: 868/2910 crossing, 2046+4414 in one box) plus 1323 half-hidden behind the hub
+in the first second.
+
+Full Einstein match (5.5–173 s), hold-out check: hide all bumper reads in one quarter, solve, and
+compare names with the hidden exact reads (Vision confidence >= 0.8):
+
+| Detector | Correct | Wrong | Unknown | Boxes named, full match |
+|---|---:|---:|---:|---:|
+| local_robot_v1 | 360 | 10 | 22 | 3,154 / 3,380 (93%) |
+| temporal_multicamera_v1 | 337 | 5 | 12 | 3,273 / 3,475 (94%) |
+| Old pipeline (`auto_paths.py --visual-memory`, full match) | — | — | — | 523 / 3,502 (15%), 3 teams |
+
+Visual review of the hold-out disagreements found mostly two overlapping robots whose single box
+holds the other robot's bumper read, rather than the wrong robot named.
+
+NorCal Qualification 3 (different venue, camera and robots; temporal detector; five of six teams
+read from bumpers, 10339 found by elimination): **17 correct, 0 wrong, 0 unknown, 3 no box** on 20
+agent-reviewed checkpoints. On the same sets the earlier identity student v2 got 3/9 (late set) and
+3/7 (held-out); the new solver gets 7/9 and 6/7. Hold-out: 58 correct, 2 wrong, 2 unknown.
+Named boxes are 63% of all detections because this video includes pre/post-match footage and people.
+
+Optional Claude keyframes on the clip (1 s, numbered boxes): Haiku 5.5 alone named 112 correct /
+10 wrong; Sonnet 5.5 (effort low) 105 / 5. As extra solver evidence both moved the clip from 595 to
+597 correct, still 0 wrong. New spend: **$0.1798** (25 Haiku calls $0.0168, 24 Sonnet calls $0.1630),
+recorded in `datasets/consistent_ids_ledger.json`. The account then returned "credit balance is too
+low", so the method was built to need no API calls.
+
+**Limits.** Remaining gaps are detector boxes: robots never boxed (65–94 on the clip) and boxes that
+cover two robots. Unread teams depend on elimination, which needs the other two alliance teams to
+be read or learned somewhere in the match. Two matches were tested; other venues need the right
+detector (`weights` in the config) and main-camera crop. The NorCal checkpoints and hold-out reads
+are sparse and partly agent-reviewed, not exhaustive human labels. Tests: `test_identity_solver.py`.
+
+## Confident-region training
+
+The original full-frame export accepted only four training images and one validation
+image, so student training never started. `prepare_confident_regions.py` reuses the
+saved labels offline without changing their confidence values or weakening the 0.5
+confidence cutoff. It selects at most one image region per third source frame,
+keeping train/validation matches separate and copying the original 14 checked test
+images and labels byte-for-byte.
+
+For each frame, visible, finite, in-bounds boxes with confidence >=0.5, width 12–480
+pixels, and height 12–400 pixels are positive candidates. Other nonempty box estimates
+are uncertainty regions, including hidden robots. Candidate crop widths are 1920,
+1280, 960 and 640 pixels at left, center, and right positions; height remains 610.
+Reject any crop intersecting an uncertainty region. Label every confident candidate
+that intersects the crop, requiring at least half the source box to remain and at
+least eight pixels per dimension after clipping. Reject overlapping duplicate boxes
+above IoU 0.7. Select the crop with most positive boxes, breaking ties by width, then
+leftmost position. This avoids dropping individual weak detections while leaving
+their estimated image regions as unlabeled background.
+
+Eighteen deterministic sample crops (six per match, spread across time) were inspected
+visually by the assistant. Two contained visible unannotated robot fragments and were
+excluded; the review records and exact crop coordinates are saved in
+`configs/confident_region_reviews.json`. The other crops remain pseudo-labels, not
+human-verified answer keys. The review does not establish correctness for every image.
+Teacher omissions outside their estimated boxes remain possible. Crops also change
+object scale relative to full-field test images.
+
+```bash
+.venv/bin/python prepare_confident_regions.py --out datasets/confident_regions_v1
+.venv/bin/python -m unittest -q test_prepare_dataset test_evaluate_detector test_teacher_pipeline test_confident_regions
+set -o pipefail
+caffeinate -i .venv/bin/python -u train_detector.py --data datasets/confident_regions_v1/data.yaml --out runs/local_robot_v2_regions --epochs 40 2>&1 | tee /tmp/auto-scout-train-regions-v2.log
+.venv/bin/python evaluate_detector.py runs/local_robot_v2_regions/weights/best.pt datasets/confident_regions_v1 runs/local_robot_v2_regions_test
+```
+
+Prepared dataset: 141 training images/268 boxes, 86 validation images/140 boxes,
+and 14 full-field test images/84 boxes. Sources and byte hashes are recorded in
+`datasets/confident_regions_v1/manifest.json`. The crop policy is fixed before student
+test evaluation. A pre-test calibration check on the existing 40-frame teacher audit
+selected 11 crops: 31 TP, 2 FP, 7 FN at IoU 0.5 (93.9% precision, 81.6% recall).
+This measures annotation agreement on a small calibration sample, not student accuracy.
+Calibration requires at least five crops and >=90% precision; no test images are
+used in that gate. The known omissions are why the run is an experiment, not a claim
+that all saved labels are correct.
+
+The new run uses the same pretrained YOLO26n initialization, image size 960, batch 4,
+seed 0, and validation-based early stopping as the first baseline. No additional
+Claude requests or API charges are required. Twenty-three offline tests now cover
+the existing logic plus uncertain-region exclusion, duplicate boxes, positive
+retention, and confidence preservation. Output directories must be new; staging
+prevents a failed export from leaving a partial dataset at its final path.
+
+### Trained result: local_robot_v2_regions (2026-11-02)
+
+The run completed 37 epochs in about 10.4 minutes on the epoch timer, stopping after
+12 epochs without better validation fitness. The selected checkpoint is from epoch
+25. Evaluation used the unchanged 14 full-field test images at confidence 0.25.
+
+| Model | TP at IoU 0.5 | FP | FN | Precision | Recall |
+|---|---|---|---|---|---|
+| First baseline (`local_robot_v1`) | 75 | 18 | 9 | 80.6% | 89.3% |
+| Confident regions (`local_robot_v2_regions`) | 70 | 12 | 14 | 85.4% | 83.3% |
+
+At IoU 0.3, the new run has 73 TP, 9 FP, 11 FN (89.0% precision, 86.9% recall).
+It makes fewer extra detections at the stricter overlap threshold but misses more
+robots. This is not a clear overall improvement; retain v1 as the preferred baseline
+for recall and keep v2 as an experimental checkpoint. Neither model is a complete
+scouting system or assigns reliable team identities.
+
+Only 14 test images are available. The first baseline trained on earlier frames of
+that same match, whereas this experiment trained on different matches and venues.
+The comparison is useful for the current clip but does not prove cross-event quality.
+No test threshold or training setting was changed after seeing these results.
+Full-field annotation quality and crowded scenes remain priorities before scaling
+training. More epochs alone do not address incorrect or missing labels.
+
+Summary and hashes: `results/local_robot_v2_regions.json`. Local checkpoint:
+`runs/local_robot_v2_regions/weights/best.pt`. Inspect `preview.jpg`, `predictions.mp4`,
+and raw `metrics.json` under `runs/local_robot_v2_regions_test/`. Logs, package
+versions, source snapshots and training arguments are saved with the run.
+This round made zero Claude calls and added $0 API cost; previous teacher labeling
+remains about $1.64, within the unchanged $4 cap.
+
+## Haiku teacher pipeline
+
+### Temporal multi-camera teaching
+
+The user authorized a new **$4.90 total** for this run, then requested the original
+adjacent-frame tracking approach and Opus help on difficult frames. The new locked
+ledger is `datasets/temporal_multicamera_v1_run/ledger.json`; historical ledgers are
+not reset or charged to this allowance. Haiku has at most $3.40 and Opus at most
+$1.50, including pending/uncertain reservations. Every request reserves money first;
+timeouts retain the reserve and are not retried. Claude keys are read only from
+`.env`; requests go to Anthropic directly. No other models are permitted here.
+
+Prices were checked against [Anthropic pricing](https://platform.claude.com/docs/en/about-claude/pricing):
+Haiku 5.5 $0.10/$0.50 and Opus 5.5 $4/$20 per million input/output tokens for these
+short prompts. Initial estimate including selective Opus review: **$0.80–$3.00**,
+with the full $4.90 a ceiling, not a spending target.
+
+`configs/temporal_multicamera_v1.json` describes four local 1080p public broadcasts,
+camera rectangles, rosters and a 20-second window starting at video second 15.
+Frames are sampled at 5 fps. Wisconsin's layout differs from the other events.
+Each stream supplies current/previous images and saved team state; difficult frames
+may receive an Opus review with a following image. From index 10 onward, side requests
+also include synchronized main-view context. Boxes still use only the target camera's
+coordinate system. This is teacher-assisted annotation, not geometric camera fusion.
+
+The initial full-layout extraction is preserved in `datasets/temporal_multicamera_v1/`
+as a diagnostic. Inspection rejected Sacramento/San Diego's upward-facing side views.
+The paid pilot in `datasets/temporal_multicamera_v1_run/` labeled 11 adjacent timestamps
+per remaining stream. The pilot and its refinement cost **$0.512370** (see the ledger
+for exact usage); sample proposals have omissions, uncertain identities, and occasional
+boxes on field structures or people. Opus corrected several proposals but is fallible.
+No pilot label is automatically ground truth.
+
+The agent's [spot review](configs/temporal_multicamera_review_v1.json) excludes
+Sacramento/San Diego main streams for omissions, and PNW side streams for poor robot
+visibility/false proposals. Bulk teaching retains Wisconsin main/left/right (train)
+and PNW main (validation). Ten retained region samples with 18 proposed boxes were
+visually reviewed; this is not an independently measured precision/recall result.
+The selected crop keeps geometry confidence >=0.7, rejects any intersection with an
+uncertain/hidden estimate, and requires >=50% positive-box retention and >=8-pixel
+dimensions. Full images marked incomplete are rejected; smaller regions can still be
+used after the pilot review. Teacher omissions outside estimated boxes remain a risk.
+Geometry confidence and identity confidence are separate fields.
+
+Offline preparation and paid pilot are explicit separate stages:
+
+```bash
+.venv/bin/python temporal_multicamera.py --stage prepare
+# After cost approval only:
+.venv/bin/python -u temporal_multicamera.py --stage pilot --execute
+# After reviewing pilot crops and writing the matching review_gate.json:
+set -o pipefail
+caffeinate -i .venv/bin/python -u run_multicamera_job.py --execute 2>&1 | tee logs/temporal-multicamera-v1-job.log
+```
+
+The background launcher saves `launch_job.json` and process-group information.
+`job_status.json` reports teaching, video rendering, appearance training, detector
+training/evaluation, completion or failure. Heartbeats print every 25 seconds during
+the teacher/training stages; frame progress includes cumulative spend. Do not run a
+second copy or reset the ledger to resume a failed job.
+
+The job produces labeled teacher videos (uncertain names marked `?`), an experimental
+appearance metric only if repeated readable identities provide enough trustworthy
+crops, and a detector fine-tuned from v1 for up to 30 epochs. Appearance fitting uses
+only training matches, with a chronological two-second gap for pseudo-label holdout.
+Insufficient trusted crops produce an explicit report instead of a fabricated model.
+Detector export uses one frame/second, keeps the original 81 checked training images,
+and preserves the original 14 test images/labels. PNW stays out of model fitting;
+validation selects the detector checkpoint. Existing output folders are never replaced.
+
+Artifacts are under `runs/temporal_multicamera_v1*`; the original training-job report
+is `datasets/temporal_multicamera_v1_run/result.json`. The detector is scored with
+`evaluate_detector.py` against the original checked test, plus new/baseline PNW
+validation agreement. `compare_runs.py` cannot score a one-class detector or a
+different match without inventing team identities. The later named Einstein replay
+does use `evaluate_team_paths.py` and its `compare_runs.py` export, as described below.
+The default detector/appearance model remain unchanged. A human-checked side-camera
+answer key is still needed to establish cross-camera identity accuracy.
+
+#### Completed result and overnight checks (2026-11-16)
+
+Final teaching spend: **$1.240489**, with no pending reservations, inside the new
+$4.90 limit. The remaining allowance is $3.659511; no extra funding was needed.
+All later detector replays, OCR, appearance experiments, videos and evaluation were
+local. The dataset has **130 train images / 550 boxes**, **15 PNW validation images /
+41 boxes**, and the unchanged **14 Einstein test images / 84 boxes**. Training
+includes the original 81 training images and 49 new confident regions from Wisconsin.
+The selected student checkpoint SHA-256 is in `results/temporal_multicamera_v1.json`.
+
+At fixed confidence 0.25 and IoU >=0.5:
+
+| Check | Original detector TP / FP / FN | New student TP / FP / FN | Meaning |
+|---|---|---|---|
+| Original 14-image Einstein test | 75 / 18 / 9 | 76 / 24 / 8 | One extra match but six more extras; retain the global default |
+| PNW validation, teacher labels | 37 / 15 / 4 | 40 / 5 / 1 | Better agreement with the pseudo-labels used for checkpoint selection; not independent test truth |
+| Later Wisconsin side views, 12 images / 17 reviewed robots | 6 / 24 / 11 | 16 / 3 / 1 | Useful same-camera improvement; small agent-annotated check |
+
+`configs/multicamera_holdout_v1.json` was frozen before either detector's side-frame
+inference. Visual prediction review found one missed red robot at video second 90;
+`configs/multicamera_holdout_v2.json` adds it and explicitly documents that timing.
+Both v1 evaluations remain preserved (6/24/10 vs 15/4/1 at IoU 0.5). V2 uses identical
+weights and thresholds, with 6/24/11 vs 16/3/1. Ambiguous far-side fragments have
+explicit ignored regions. No weights or thresholds were adjusted using either
+side-frame check. Agent annotations are not an independent human answer key.
+The source frames are video seconds 45, 60, 75, 90, 105 and 120, outside training's
+15..34.8 s window. Use `evaluate_multicamera.py --prepare --annotations CONFIG
+--dataset NEW_FOLDER`, then `--weights CHECKPOINT --dataset NEW_FOLDER --out NEW_RUN`.
+
+The more relevant identity replay ran **both detectors through the same existing
+local tracking, OCR, alliance and visual-memory pipeline**, with a fresh output for
+each. Against 100 timestamps / 581 visible Einstein reference observations:
+
+| Same-pipeline result | Original detector | New student |
+|---|---|---|
+| Named detections | 229 | 382 |
+| Matched named detections at IoU >=0.3 | 227 | 377 |
+| Correct team on those matched detections | 227/227 | 377/377 |
+| Correct named reference coverage | 39.1% | 64.9% |
+| Unmatched named detections | 2 | 5 |
+
+The student resolves **1323, 2046, 4065 and 4414**; 868 and 2910 remain unknown.
+1323 can be supported by the existing conservative alliance-leftover deduction;
+these names are not all direct bumper reads. Hidden/interpolated points do not
+count toward observed coverage. This is a same-match clip, not full-match or
+cross-venue identity accuracy. Anonymous tracked-box IoU 0.5 counts also improve
+from 516/40/65 to 524/40/57. Better detections help the existing naming system;
+the one-class detector itself does not learn team numbers.
+
+Reproduction, all local and with **new output directories**:
+
+```bash
+.venv/bin/python auto_paths.py einstein_final_1.mp4 --calibration configs/einstein_final1_camera_v2.json --weights runs/temporal_multicamera_v1/weights/best.pt --teams 868,2910,2046,4065,4414,1323 --blue-teams 868,2910,2046 --red-teams 4065,4414,1323 --visual-memory --reference track/final --out runs/my_student_check
+.venv/bin/python evaluate_team_paths.py runs/my_student_check/memory/teams/paths.json --out runs/my_student_score
+```
+
+The initial teacher-name appearance trial had only 11 training crops and 4/6
+pseudo-label agreement; it was not promoted. Inspection also found that its old
+sample selection could include pilot-excluded streams and use later anchors when
+choosing earlier training crops. The current pipeline instead calls
+`train_temporal_appearance.py`: only pilot-approved training streams, exact independent
+local OCR identities, and a frozen chronological split with a two-second gap. That
+produced 57 training and 23 held-out OCR-labeled crops across six teams. The learned
+HSV weights and unweighted features both agree on **19/23 (82.6%)**. One predeclared
+comparison using frozen [torchvision ResNet18 features](https://docs.pytorch.org/vision/stable/models/generated/torchvision.models.resnet18.html)
+agrees on **17/23 (73.9%)**. Neither replaces the default identity model. These are
+OCR pseudo-label checks on a small same-match sample, not human identity accuracy.
+
+`multicamera_tracks.py` is an offline runtime prototype: it processes reviewed camera
+crops with separate trackers, collects local OCR, requires two exact roster reads
+at least 0.4 seconds apart, rejects competing supported names and simultaneous
+same-team tracks in one camera, then renders all views synchronously. The same team
+may legitimately appear in multiple cameras. It does not fuse pixel coordinates
+between cameras. Names are backward-applied to supported camera-local tracks, while
+unknown boxes remain visible. `--visual-memory` can reconnect short compatible
+losses before naming. On the 45..65 s Wisconsin demo, both modes support four teams
+and name 151/467 observed boxes across cameras; memory adds no named observations
+here and stays optional. Those counts are not independently scored identity accuracy.
+
+Open `runs/wisconsin_multicamera_local_v1/viewer.html` for the basic demo, or
+`runs/wisconsin_multicamera_local_memory_v1/viewer.html` for the memory experiment.
+For reliable video scrubbing, `.venv/bin/python serve_runs.py` serves only the chosen
+artifact directory (default `runs/`) on loopback with HTTP byte-range support. Browser
+QA confirmed a 20-second video loads, plays, and seeks to 10 seconds. Tests cover
+range responses, camera-ID isolation, repeated OCR, conflicting names and duplicate
+team assignments. A coincident hidden estimate also remains excluded from future
+training exports even if its coordinates equal a confident visible box.
+All 77 offline tests pass; Python compilation and `git diff --check` also pass.
+
+The aggregate [measured record](results/temporal_multicamera_v1.json) links the
+artifacts. `summarize_multicamera.py --out NEW_REPORT_FOLDER` builds a local review
+page from the saved metrics; the completed page is
+`runs/overnight_2026_11_16/index.html`. All videos, weights and source frames remain
+local and ignored by Git; `track/final/` is untouched. Verdict: useful detection and
+coverage gains, but incomplete identity tracking. Keep the new checkpoint opt-in,
+retain v1 globally, and prioritize a human-checked multi-camera identity set before
+scaling further paid labeling.
+
+### Active multivenue teacher run
+
+`configs/haiku_multivenue_v1.json` labels 1,800 frames at 3 fps from four saved
+2026 finals: Sacramento, San Diego, Wisconsin, and Pacific Northwest. Sacramento,
+San Diego, and Wisconsin are training sources; Pacific Northwest is validation. The
+old 14 checked Einstein frames remain test only. It runs in
+`datasets/teacher_multivenue_v1/` with output planned at
+`runs/local_robot_multivenue_v1/`.
+
+The user approved this Haiku 5.5-only run on 2026-11-02. Its recorded historical
+average was $0.000714 per frame, giving a $1.29 estimate. The run-local ledger has
+a hard $2.30 cap, keeping the combined prior spend, existing reservations, and new
+maximum within the earlier $4 total limit. No other Claude model is permitted. The
+existing prompt audit passed on checked Einstein frames, but it does not validate
+label quality at the new venues; inspect samples and the held-out PNW validation
+before treating a trained checkpoint as an improvement. Progress appears in
+`datasets/teacher_multivenue_v1/status.json` and `logs/teacher-multivenue-v1.log`.
+
+The strict full-frame export stopped after labeling: only 3 of 1,793 field images
+showed six visible robots with every confidence >=0.5, so it correctly refused to
+train rather than treating omissions as background. This did not send retries or
+spend more money. `prepare_confident_regions.py` then reused the saved labels offline
+with `configs/multivenue_confident_region_reviews.json`. Twelve samples were reviewed;
+one Wisconsin title-card transition was rejected. The resulting dataset has 127 train,
+72 validation, and the unchanged 14 checked test images, with 225/122/84 boxes. Its
+existing teacher-audit calibration has 31 TP, 2 FP and 7 FN at IoU 0.5 (93.9%
+precision, 81.6% recall); this checks label quality only on the old Einstein audit.
+The automatic local fallback trains `runs/local_robot_multivenue_regions_v1/` and
+then evaluates it in `runs/local_robot_multivenue_regions_v1_test/`. Results pending.
+
+`run_teacher_training.py` runs the plan in `configs/haiku_teacher_v2.json`:
+label with `claude-haiku-5-5`, filter pseudo-labels, train YOLO26n, then evaluate
+on the original 14 checked test images. Sonnet is disabled and its comparison is
+postponed. The user set the current **$4 maximum on 2026-11-02**, lowering the earlier
+$9 cap after replacing the local key. Prior recorded spending and uncertain request reserves remain in the
+ledger, so the limit is conservative across the key change. Expected labeling
+cost for the three-match plan is about $2; unused budget is not spent automatically.
+
+Sources (videos discovered from public TBA match pages and visually checked):
+
+| Match | Video ID | Use |
+|---|---|---|
+| [Silicon Valley Quals 71](https://www.thebluealliance.com/match/2026casnv_qm71) | `y_vBDwf4Cbc` | Train |
+| [Sacramento Finals 1](https://www.thebluealliance.com/match/2026casac_f1m1) | `Ygzo0f0k0mk` | Train |
+| [Silicon Valley Quals 65](https://www.thebluealliance.com/match/2026casnv_qm65) | `oSjsixPUjlY` | Validation |
+
+The first 150 video seconds per source are extracted at 5 fps with the same
+1920x610 field crop: 750 frames per match, 2,250 requests at most. Title cards
+and fully hidden robots are excluded. The teacher gets the roster, previous image,
+and previous positions; team assignments help continuity but are discarded for
+one-class detector training. Every third labeled frame is considered for export,
+reducing adjacent-frame duplication in the student dataset.
+
+Conservative export accepts only frames with six visible robots, confidence >=0.5
+for each, and no pair of boxes with IoU >0.7. This reduces incomplete labels, but
+cannot guarantee correctness and biases the dataset against crowded/hidden scenes.
+Labels remain **unreviewed pseudo-labels**, not new answer keys. Training requires
+at least 100 accepted training images and 30 validation images. Different matches
+are kept in separate splits; no old Einstein frames enter student training.
+
+The teacher audit used a checked frame-0 seed and evaluated consecutive frames 1–40:
+
+| IoU | True positives | False positives | False negatives | Precision | Recall |
+|---|---|---|---|---|---|
+| 0.3 | 216 | 3 | 18 | 98.6% | 92.3% |
+| 0.5 | 212 | 7 | 22 | 96.8% | 90.6% |
+
+The gate requires >=90% precision and recall at IoU 0.5. It passes, but visible
+robots are still sometimes marked hidden. A generic single-image labeling prompt
+failed this pilot and was not used for training. This is not full-match accuracy.
+`results/haiku_teacher_audit.json` records the audit; an adapter restores full-frame
+coordinates in `runs/haiku_teacher_audit_tracking/` for `compare_runs.py`. That
+comparison reports 90% names and 97% overlapping boxes on the 40 audit frames,
+about $0.03. Its name percentage is conditional on matched boxes; use the detection
+audit above to see missed reference robots explicitly.
+
+Install `requirements-teacher.txt` with `.venv/bin/pip`. Before any new paid run,
+give an estimated cost and obtain authorization. After approval, a foreground
+command is:
+
+```bash
+set -o pipefail
+caffeinate -i .venv/bin/python -u run_teacher_training.py 2>&1 | tee datasets/teacher_v2/job.log
+```
+
+Assistants should run this in a background session. The launched job uses `nohup`,
+a separate process group and `caffeinate` so it can continue after the launching
+shell exits and prevent idle sleep. Keep the Mac plugged in with the lid open.
+The job writes progress every frame and a heartbeat at least every 25 seconds.
+Inspect `datasets/teacher_v2/status.json`, `job.log`, and `launch.json` (process group).
+On failure the status changes to `stopped`; there are no automatic API retries.
+An uncertain in-flight request must be reconciled before retrying that frame.
+Completed labels are reused after checking image, model, and prompt hashes.
+
+The billing ledger at `datasets/teacher_v2/billing/ledger.json` reserves $0.01 before
+each request and counts reported usage at $0.10/$0.50 per million input/output tokens.
+Failed/uncertain attempts retain their reserves. The client sends only bounded
+images and fixed prompts, with a 4,096-output-token limit. It stops when the next
+reserve would cross $4. This ledger tracks this job; it does not control other use
+of the account. The key is read from `.env`, never copied into the plan or logs.
+
+The audited label method is fingerprinted separately from budget settings. The
+$5-to-$9-to-$4 cap changes preserved all usage and reserves, and the label method AST was
+verified unchanged before retaining the audit. The original audited source snapshot
+is under `datasets/teacher_v2/provenance/`.
+
+The running job was paused between completed API requests to lower the cap from $9
+to $4, then resumed from cached labels. No paid request was repeated during that change.
+
+On success, the job writes `datasets/teacher_v2/result.json`, trained weights under
+`runs/local_robot_v2/weights/`, and a preview/video plus precision/recall under
+`runs/local_robot_v2_test/`. These are ignored local artifacts. No student-v2 result
+is claimed until training and evaluation finish. Eighteen offline tests cover the
+dataset/evaluation logic, filtering, cap enforcement, failed-request reserves, and
+cached-label reuse; none sends API requests. Hidden robots may return an empty box:
+the parser preserves a previous estimate for continuity while keeping `visible=false`.
+Raw responses are retained under each label folder's `raw/` subdirectory. An already
+billed response with no usable label is quarantined without another paid request;
+the next frame uses the actual elapsed gap. The first such recovery excluded frame
+320 of Silicon Valley Quals 71 after 320 successful labels. Audit and cached labels
+were retained after verifying that API request construction was unchanged.
+
+Visible boxes with zero area, reversed corners, non-finite coordinates, or substantial
+out-of-frame positions are rejected as `InvalidTeacherLabel`. Tiny boundary overshoots
+of at most two sent-image pixels are clipped and recorded in `box_adjustments`.
+The job quarantines malformed paid responses and continues with the last valid
+tracking state and the actual elapsed frame gap; it never retries those responses.
+Ten consecutive malformed responses stop the job to avoid wasting credits. API,
+authentication, budget, and uncertain-network failures still stop immediately.
+Raw text is preserved even when JSON is malformed. A geometry error at frame 357
+of the first match was repaired this way; 356 completed labels and all billing
+records were retained. Quality requirements for training were not loosened.
+
 ## Frames and coordinates
+
+Named `team_paths.py` outputs now include `team_boxes.mp4`, rendered directly from
+the source pixels and saved visible observations. Each box is labeled with the
+predicted team linked by `source_ids`; unresolved observations say `Unknown`.
+Hidden-position estimates are excluded. `team_video` in `paths.json` selects this
+stream in the viewer, while the original `tracking.mp4` remains the anonymous
+debug evidence. Choose **View → Boxes only** for a full-width video pane, or use
+the **Annotated video** link. The local and Haiku Glendale demos were refreshed
+offline. A standalone export needs no inference or API calls:
+
+```bash
+.venv/bin/python render_team_boxes.py runs/glendale_local_memory_final/memory/teams_alliance/paths.json --video datasets/scout_VZCS8a4rRn0/source.mp4 --out runs/my_team_boxes.mp4
+```
+
+The interactive viewer provides **Smoothing: Off (original), Light, Strong**.
+Light/Strong apply triangular, time-weighted averages within ±0.25/0.5 seconds
+of each observed point, using only its continuous observed segment. Raw time-gap
+and jump checks still determine connectivity; smoothing never joins disconnected
+observations or averages hidden estimates. The marker uses the same displayed
+coordinates as its trail. This is a display option, not an accuracy improvement;
+`paths.json` and MP4/GIF exports retain original coordinates. The default is Off.
+Existing HTML embeds its viewer code, so it needs regeneration to gain the control.
+
+**Field positions (calibration v2, 2026-12-12).** The first map used a rough four-corner guess, which
+pulled robots toward the middle and put robots at the far ramp next to the hub. The Einstein camera
+is now calibrated from seven floor landmarks clicked on the pre-match frame against REBUILT manual
+geometry (field 651.2 x 317.7 in; 47 in hubs centered across the width, alliance-side face 158.6 in
+from the wall; 73 x 44.4 in bumps beside each hub): the four near hub-base corners, the center line at
+the far guardrail and the two near bump corners. Fit error is 1-6 in per landmark
+(`configs/einstein_final1_camera_v2.json`). The check image `docs/images/einstein_calibration_v2.jpg`
+draws the field outline, hubs, bumps and trenches back onto the video; they line up with the real
+structures. Each robot's position is the bottom center of its box (the near bumper on the floor),
+moved 15 in away from the camera to the robot center (`identity_paths.py --center-offset-in`). The
+map now draws hubs and bumps at their manual sizes and positions (`FIELD_ELEMENTS` in auto_paths.py).
+Still approximate: landmarks were picked by eye, the hub corners sit on the 6.5 in bump tops, and
+robots far from the camera or partly hidden have less exact box bottoms.
+
+**Trench passes (gap_bridge.py, 2026-12-12).** A robot under a TRENCH is partly covered by its roof,
+so the detector's confidence drops (0.4-0.8 instead of 0.9) and ByteTrack never confirms it. The map
+then drew a straight line from the last to the next sighting, usually across the BUMP. `gap_bridge.py`
+re-runs the detector at confidence 0.15 on every frame inside a team's 0.3-4 s gaps, drops boxes that
+overlap a robot already in the frame or whose bumpers clearly show the other alliance's color, and
+picks the best chain of boxes from the exit box to the re-entry box at physical speed (900 px/s plus
+160 px, at most 2.5x area change, up to 3 skipped frames, at least 40% of gap frames filled). A raw
+box can go to one team only. Output is `RUN/predictions_bridged/` (boxes marked `"bridged": true`) and
+`RUN/gap_bridge.json`; `identity_paths.py` uses it automatically when present.
+
+```bash
+.venv/bin/python -u gap_bridge.py --match configs/identity_einstein_f1.json --run runs/consistent_ids_einstein_v1 | tee logs/gap_bridge.log
+```
+
+Einstein, against `track/final` (719 boxes): before 595 correct / 0 wrong / 30 unknown / 94 missing /
+0 switches; after 644 / 0 / 30 / 45 / 0 (107 of 185 gaps bridged, 307 boxes). The one extra named box
+is 2046 at the left edge with a larger box than the answer key. Without the color check one chain
+jumped from 4414 onto 2046 (1 wrong). 2046's trip under the near blue trench at 9.8 s and 4065's at
+1.9 s now draw through the trench instead of over the bump. Robots behind a hub are still hidden from
+this camera, so which far lane they took stays a guess.
+
+**Guess hidden path: Off / On** (next to Smoothing) draws a best guess of where a robot drove while
+it was out of sight, between its last sighting and its reappearance. It is a cubic Hermite curve
+that leaves along the robot's heading over its last 0.6 s and arrives along its heading over its
+first 0.6 s after reappearing; speeds are capped at 40 field units/s, tangents at the larger of the
+straight-line distance or 10 units, and points are kept inside the field. Gaps over 8 s, and the
+time before the first or after the last sighting, stay empty. The guess is dotted with a hollow
+"TEAM?" marker, and replaces the straight dashed short-gap joins while it is on. Like smoothing,
+it is display only: `paths.json` and the MP4/GIF exports are unchanged, and it is a guess, not a
+detection. Re-render older pages (`auto_paths.py --render-paths` or `identity_paths.py`) to get it.
+The current Glendale local and Haiku demo HTML files have been refreshed without
+inference or API calls.
 
 - `track/frames/f_0000.jpg` … `f_0837.jpg`: 5 fps from video time 5.5 s (pre-match, clock 0:20) to 173 s (clock 0:00). Frame `i` is at video time `5.5 + i/5`.
 - `track/clip_frames/`: symlinks to the first 123 frames (5.5–30 s). This is the test clip.
@@ -84,6 +1315,280 @@ Source: the Lovat repo, `apps/collection/lib/collection/ScoutReport.ts` and `pac
 
 ## Research projects: technical details
 
+### Hybrid shooting teaching pilot (2026-11-17)
+
+The user changed direction to a human-assisted workflow and explicitly authorized
+Claude teaching within **$2.80 remaining**, with more training when useful. This
+pilot uses the existing shared ledger rather than resetting an allowance. Recorded
+new spending: **$0.1722577 across 64 billed calls** (63 Haiku sequence labels and one
+Opus batch reviewing eight cases). The older $0.01 uncertain reservation remains.
+Shared recorded spending is $2.3117668 / $4.90. No extra funds were requested.
+
+`hybrid_shooting.py` prepares short focal-subject sequences, dedicated outer fuel
+counter crops, and local yellow-motion features. The initial 45 detector-selected,
+six-frame cases were mostly ambiguous. A second batch of 18 cases highlights the
+subject explicitly and shows 12 frames over one second with more air above the
+robot. Opus recognizes a continuous outgoing stream in a clear example but declines
+to count individually indistinguishable balls. Unknown counts remain null.
+The 71 unreviewed records (including eight additional expert reviews) are preserved
+in `annotations/shooting_teacher_v1/`; none is independent human truth.
+
+The first local **shooting-support** head fits eight weakly labeled examples, three
+shooting, using teacher confidence as a soft target and sample weight. It has zero
+human-confirmed examples. Its two usable validation labels are both nonshooting:
+their agreement is **not evidence of shooting recall or accuracy**. It is a proposal
+tool only. Exact robot attempt counts are not trained yet: the optional rate head
+requires at least six reviewed numerical counts with variation. Human corrections
+override teacher labels, and drawn custom clips become new source-checked examples.
+
+`train_hub_fuel.py` separately starts **numerical alliance-fuel training** from visible
+hub-area yellow motion, hub-active arrow pixels and the previous fuel-counter delta.
+Targets are dedicated fuel-counter OCR increases at a fixed nominal two-second delay.
+The more-data run trains on QM3/QM11 (375 valid alliance-second examples), validating
+on separate-match QM13 (194 examples). Absolute error against these **unreviewed OCR
+targets** is 1.8267 fuel per one-second counter interval, versus 3.0773 carrying the
+last delta forward and 2.2938 always predicting zero. Additional post-fit diagnostics are a causal
+three-second mean (3.2448) and the same ridge model without visual motion features
+(2.3749); these diagnostics did not refit or deploy the full model. No parameter sweep used validation. This is
+not human-verified ball-count accuracy, attempt counting, or robot attribution; the
+model is not deployed into reviewed totals. The earlier same-match numerical pilot
+is preserved in `runs/hybrid_hub_fuel_v1/` (181 train / 36 validation examples).
+
+The browser teaching desk is
+`http://127.0.0.1:8766/hybrid_shooting_qm3_dense_v2/review.html`.
+It plays the original full broadcast (all views), highlights a main-view subject,
+supports slow replay/frame stepping, editable action/team/times/counts, editable fuel
+OCR, custom drawn main-view clips, browser-local saves, and JSON export/import.
+**Save reviewed labels**, then retrain from that file in a new model folder. Browser
+saves alone do not retrain. The video is a local symlink, never uploaded or committed.
+Main-view examples train this pilot; side views are available for human review.
+
+Fuel reconciliation requires separate human confirmation of the counter readings
+and exclusive contribution throughout the padded counter context, including delayed
+fuel and human-player contributions. Competing claims, unreadable/gapped/decreasing
+OCR and counts inconsistent with reviewed attempts stay unassigned. There is no equal
+splitting or normalization to force three robot totals to match an alliance. Exported
+subtotals are explicitly counter-interval attributions, **not complete burst or match
+totals**; full-match per-robot made totals remain null. Counter-only context is 8–154s
+in the main pilot; new clips outside that interval can train visual actions/counts but
+have no pre-extracted counter support. A clear counted attempt is different from a
+credited make: inactive-hub fuel earns no points, and total match scores can include
+tower points and fouls ([official scoring rules](https://firstfrc.blob.core.windows.net/frc2026/Manual/HTML/2026GameManual.htm)).
+
+```bash
+# Prepare a NEW run and review its input examples before paid teaching.
+.venv/bin/python -u hybrid_shooting.py prepare --plan configs/hybrid_shooting_qm3_dense_v2.json --out runs/my_shooting_pilot
+.venv/bin/python -u hybrid_shooting.py scoreboard --out runs/my_shooting_pilot
+# Paid: only after cost authorization; shares the existing total/model caps.
+.venv/bin/python -u hybrid_shooting.py teach --out runs/my_shooting_pilot --execute
+.venv/bin/python hybrid_shooting.py train --out runs/my_shooting_pilot
+.venv/bin/python shooting_review.py --run runs/my_shooting_pilot
+# Human feedback: no paid calls; use a NEW model/output path.
+.venv/bin/python hybrid_shooting.py train --out runs/hybrid_shooting_qm3_dense_v2 --reviews ~/Downloads/shooting_reviews.json --model-out runs/shooting_from_my_reviews
+.venv/bin/python shooting_review.py --run runs/hybrid_shooting_qm3_dense_v2 --model runs/shooting_from_my_reviews
+.venv/bin/python shooting_review.py --run runs/hybrid_shooting_qm3_dense_v2 --reviews ~/Downloads/shooting_reviews.json --out runs/my_reviewed_fuel_subtotals.json
+# Numerical training: dedicated counters, no paid teaching.
+.venv/bin/python prepare_hub_fuel_pool.py --out runs/my_hub_counter_pool
+.venv/bin/python train_hub_fuel.py --run runs/hybrid_shooting_qm3_dense_v2 --train-run runs/hybrid_shooting_qm3_dense_v2 runs/my_hub_counter_pool/qm11 --validation-run runs/my_hub_counter_pool/qm13 --out runs/my_alliance_fuel_model
+```
+
+The existing real pilot model is `runs/hybrid_shooting_qm3_dense_v2/model_ready/`.
+The historical `shift_summary.py` reads central score columns and is not used as
+a fuel-training target in this pilot. Local training/inference needs no Claude call.
+Browser tests verified native video
+playback, frame stepping, count edits, navigation, custom-box drawing/discard, and JSON
+export. No test edit was marked human reviewed. Unit tests exercise counter parsing,
+gaps, ambiguous allocation, inconsistent counts and feedback-driven action/count-head
+training with an explicitly synthetic temporary fixture. That fixture is not used in
+real training. `track/final/` is an identity answer key, so `compare_runs.py` cannot
+score this new action/count task; no shooting answer-key score is claimed.
+
+### Focused NorCal QM3 identity experiment
+
+The user selected `MQZ4Yrw86uQ`, official Qualification 3 at the 2026 California
+Northern State Championship, then authorized autonomous work overnight and use of
+other same-event matches if useful. Red: 9470/5104/10339. Blue: 3970/2204/7137.
+The 3-second URL timestamp is still a title card; video time must not be treated as
+match time. Downloaded native 1920x1080 / 59.94 fps footage is local and ignored.
+
+`configs/focus_MQZ4Yrw86uQ.json` holds the reviewed main-camera crop, frozen student
+checkpoint, 45–65-second development and 90–110-second later check. No detector
+retraining or camera expansion is part of this experiment. The baseline is the
+existing local tracker, visual memory and repeated exact OCR (`multicamera_tracks.py`).
+It observes 509 boxes in development and 537 in the later clip, but supports no team
+names. These are detections, not truth counts. `audit_identity_tracks.py` inspected
+11 long crop sequences with Opus: it identifies people/displays/structures among
+the detections and physical robot switches in the long blue tracks. The audit cost
+$0.253016, charged to the existing shared ledger, not a new budget.
+
+`focus_temporal_teacher.py` compares a Jesse-style current/previous-image controller
+with and without robot reference cards. `--gallery` supplies reviewed crops of the
+six actual robots; `--haiku-only` fixes the model for a controlled comparison.
+This is paid inference/identity-teaching evidence, not a newly trained local identity
+model. Every run uses a new output folder, preserves source hashes, caches responses
+and spends from the original `datasets/temporal_multicamera_v1_run/ledger.json`.
+The $4.90 total includes prior $1.240489 spending. No further funds were authorized;
+the user reported $3.70 credits, so the remaining project allowance is the stricter
+$3.659511 at the start of this phase. Existing Opus/Haiku sublimits remain enforced.
+Estimates given before these calls: crop audit $0.25–$0.50; temporal pass $0.10–$0.25
+per 20-second clip. Local work continues if the shared budget is exhausted.
+
+`verify_robot_gallery.py` performs a blind card check (card numbers replace captions)
+under that same ledger. Reference cards use development frames only, including a
+clear side-camera 10339 bumper. V1's check agreed on all six candidate names but
+flagged some images as blurry/occluded; V2 replaces two cards with clearer views.
+Cards are enrollment/training inputs, never an evaluation answer key.
+
+`configs/mqz4_identity_checkpoints_v1.json` freezes seven agent-reviewed later identity
+checkpoints (3970 plus a 7137 confusion check) before gallery-conditioned held-out
+inference. Ambiguous 98-second identities and unclear later 7137 observations remain
+unscored. This is a deliberately small partial check, not full-match accuracy or
+independent human truth. The initial local baseline geometrically matches all seven
+but leaves all seven unknown. `evaluate_identity_checkpoints.py` separately counts
+correct, wrong, unknown and missing observations, using geometry-only one-to-one
+matching. `compare_runs.py --roster FILE` now supports a different match roster;
+its matched named subset is supplemental to the full checkpoint counts.
+
+Supplemental sources were discovered from official event/match rosters and TBA
+video embeds, and verified with each official YouTube upload's title/description:
+Q11 (`nx7rAYZ6Fwk`, common teams 9470/5104/2204) for reference examples, and Q13
+(`spwjMTZKJCE`, includes 7137) for a separate transfer check. Q11's 5104 changes from
+red in QM3 to blue, so a useful identity method must recognize chassis rather than
+memorize a team's bumper color. These downloads make no Claude calls. No default
+model or naming policy has changed.
+
+`--seed configs/mqz4_enrollment_seed_v1.json` supplies a one-time reviewed starting
+assignment. This is an enrollment aid, not automatic recognition. With
+`--review-after 20`, the controller stops after development and will not make later
+paid requests until its output folder contains `development_gate.json` with
+`passed: true`. Review post-enrollment checkpoints first; neither the 45-second
+seed nor the 60.8-second reference-card source counts as tracking improvement.
+`--exclude-enrollment` removes both, leaving two development checks. Keep the command and code
+unchanged when resuming, so cached development responses are reused:
+
+```bash
+.venv/bin/python -u focus_temporal_teacher.py --start 45 --duration 65 --fps 5 --gallery datasets/focus_MQZ4Yrw86uQ/gallery_v2/references.jpg --seed configs/mqz4_enrollment_seed_v1.json --haiku-only --review-after 20 --out runs/mqz4_identity_seeded_v1 --execute 2>&1 | tee logs/mqz4-identity-seeded-v1.log
+.venv/bin/python evaluate_identity_checkpoints.py runs/mqz4_identity_seeded_v1/development_predictions.json --split development --exclude-enrollment --out runs/mqz4_identity_seeded_development_score_v1
+```
+
+The local development baseline has four unknown checkpoints and two witnessed
+physical identity changes. The seven-checkpoint later baseline has seven unknowns.
+An identity controller must improve correct coverage without adding wrong names;
+unknowns are retained rather than forced into the roster. Current tooling passes
+85 unit tests; these validate bookkeeping/matching, not visual tracking quality.
+
+The full-field gallery-only controller leaves two of three post-seed development
+observations unknown and misses one; one of those three is itself a gallery source.
+The seeded controller is also losing certainty and is not approved for continuation.
+`classify_robot_crops.py` tests the alternative explanation that small full-field
+subjects are the problem: supply close crops of the **same frozen detector boxes**
+and references, classify each crop independently, retain unknown/nonrobot responses,
+and reject duplicate team claims. It never assumes a local track ID stays on one
+robot. A nine-frame QM3 development diagnostic and nine supplemental QM11 frames
+completed under the same ledger ($0.010103 combined).
+`render_identity_predictions.py` makes a labeled before/after video;
+`export_identity_examples.py` exports source-linked proposals, explicitly unreviewed,
+without images or credentials. These tools do not train local weights.
+`configs/mqz4_gallery_v2.json` records the source times/full-frame boxes of every
+enrollment card, so the actual images can be checked against the original video.
+
+The same local pipeline on supplemental QM11 observes 596 boxes and supports 107
+names for three teams; the untouched QM13 later window observes 516 boxes and
+supports 138 names for two teams. These are repeated OCR outputs, **not accuracy
+scores**. No ground-truth transfer result is claimed.
+
+The completed crop teacher names one of two non-enrollment development references
+correctly and leaves one unknown. On the frozen seven-observation 90–110-second
+later set it names three correctly, leaves four unknown, and names none wrongly.
+Two additional Opus QM11 panel checks cost $0.0563 and confirm blue-bumper 5104.
+The exported V1 data contain 100 Haiku + 12 Opus crop proposals, with 40 unique
+crops visually agent-reviewed. `identity_student.py` fits a local ridge identity
+head over frozen ResNet18 + spatial HSV features using those crops and enrollment
+cards. Its fixed config excludes the two non-enrollment development checks from
+training: 41 source crops / 246 deterministic augmentations, ten classes including
+unknown. Scores are regression support, not calibrated probabilities. The detector
+is unchanged, and inference makes no API calls.
+
+The local head also gets **3 correct / 0 wrong / 4 unknown** on those seven QM3
+references, with 63 named observations among 537 detected boxes over the full
+20-second clip. Those 63 are predictions, not independently checked correct names.
+The separate QM13 readable-bumper subset exposes weak transfer: local head 0/4
+named, all unknown; existing repeated OCR 2 correct / 2 unknown. Two of those four
+are 6418, which the head has never learned and should leave unresolved. Even the
+two learned-7137 examples stay unknown. Thus V1 is experimental and not promoted.
+The four QM13 references were frozen before transfer inference and deliberately
+favor clear OCR views, not occlusion performance. See `results/norcal_identity_student_v1.json`.
+Total Claude ledger at V1: $1.9722652, including $1.240489 from earlier work;
+new V1 phase spending is $0.7317762. Local training costs $0 API.
+
+V2 is a **more-data-only** follow-up with identical head/features/thresholds, not a
+parameter search. Dense 45–65-second crop teaching on QM3, QM11 and QM13 completed
+(estimated $0.15–$0.40 new API; recorded $0.1672439 plus $0.01 uncertain reserve).
+Exact existing cached responses were reused without
+new calls. QM13 early footage now supplies extra 7137 views; its 90–110-second set
+and QM3's old seven checkpoints become regression checks because their V1 outcomes
+are known. A fresh nine-reference QM3 120–140-second set is frozen in
+`configs/mqz4_identity_late_checkpoints_v2.json` before V2 training or any identity-head
+inference on that window. Ambiguous identities remain unscored; this is still sparse
+agent review, not independent human truth.
+
+V2 exports **1,695 proposals from 299 frames**, with **179 unique reviewed crops**.
+One confident teacher identity (5104 on the flat 10339 robot at 58.2s) was corrected
+before training, with original proposal preserved. One QM13 request at 48.4s timed
+out; it was not retried, its $0.01 reserve remains, and independent later frames were
+processed in a continuation folder. Training uses 180 source crops / 1,080 augmented
+embeddings after development exclusions and enrollment cards. It enforces allowed
+training windows, source hashes, source-roster labels and crop bounds in code.
+
+Fresh QM3 120–140-second results (nine references, same frozen detector boxes):
+
+| Version | Correct | Wrong | Unknown | Missing |
+|---|---:|---:|---:|---:|
+| Existing OCR/memory baseline | 1 | 0 | 7 | 1 |
+| Local identity head V1 | 2 | 0 | 6 | 1 |
+| Local identity head V2 | 3 | 0 | 5 | 1 |
+
+This is a modest gain, not reliable complete tracking. V2 gives 102 named predictions
+among 597 detected boxes across the full clip; those 102 are not independently
+verified correct names. On the old seven-observation QM3 regression it gets 4 correct,
+0 wrong, 3 unknown. On the old four-observation QM13 regression it gets 2 correct,
+**1 wrong**, 1 unknown: at 93s it calls 6418 "7137". In V2 both teams are trained;
+the V1 reference description of unseen 6418 is historical, not a V2 assumption.
+
+`veto_identity_conflicts.py` adds a **post-hoc** safety guard: if a high-confidence,
+exact source-roster bumper read in the same current crop contradicts a learned name,
+suppress it to unknown. It never creates names or propagates reads across track IDs.
+It removes that one QM13 error (2 correct / 0 wrong / 2 unknown), leaves both QM3
+checks unchanged, and needs fresh validation; this is not a new independent test.
+The raw head and guarded outputs remain separate. **No default promotion.**
+
+Final recorded shared spend: **$2.1395091**, including earlier $1.240489; this phase
+used **$0.8990201 across 620 billed calls**, with one uncertain request reserving
+$0.01. Approved headroom after reservation: $2.7504909. Local training/inference and
+the OCR veto make no API calls. Results and model hashes are in
+`results/norcal_identity_student_v2.json`; source-linked data and review decisions are
+in `annotations/norcal_identity_v2/`. Checkable videos/report:
+`runs/norcal_identity_2026_11_17/index.html` (serve with `serve_runs.py`, port 8766).
+
+```bash
+.venv/bin/python -u identity_student.py train --config configs/norcal_identity_student_v2.json --out runs/norcal_identity_student_v2
+.venv/bin/python -u identity_student.py infer --model runs/norcal_identity_student_v2 --tracks runs/mqz4_identity_late_baseline_v2/tracks.json --out runs/mqz4_identity_student_v2_late_check_v2
+.venv/bin/python veto_identity_conflicts.py runs/mqz4_identity_student_v2_late_check_v2/predictions.json --ocr-run runs/mqz4_identity_late_baseline_v2 --out runs/mqz4_identity_student_v2_late_veto_v1
+.venv/bin/python report_identity_experiment.py results/norcal_identity_student_v2.json --out runs/norcal_identity_2026_11_17
+```
+
+These example paths already exist locally; choose new output folders for a new run.
+
+### Team 334 approach review (2026-11-15)
+
+`Team-334-Aproch` is based on `combind-paths` at `af79f22`, which retains newer
+visual-memory and viewer work absent from the earlier merge on
+`origin/local-tracking+2d-animation`. The [source review](research/team-334-approach.md)
+compares `derek-pohl/ai-scouting` at `97184951f9646f047cb5587f4d0aebac8413a729`
+with our system. Recommended order: manual identity/shooting corrections, fuel-counter
+attribution, then camera fusion and local vision/fuel experiments. No runtime changes,
+new experiment, benchmark result, or API charges were introduced by this review.
+
 The README explains each research project. This section gives the technical details. The projects are not in a fixed order. Whatever you try, score it against the answer key (`track/final/`) with `compare_runs.py` where that applies, and record the result in the results table below.
 
 Everything in a Lovat report is built from three inputs:
@@ -97,14 +1602,38 @@ Everything in a Lovat report is built from three inputs:
 | Run | Model | Changes | Correct names | Boxes in the right place | Cost per frame | Cost per match (840 frames) |
 |---|---|---|---|---|---|---|
 | answer key | Opus 5.5, effort medium | two images | 100% | 100% | $0.021 | about $18 |
+| consistent ids v1 (local_robot_v1) | Local tracklets + per-match appearance + global solver | `consistent_ids.py`; bumper OCR/color; no Claude needed | Clip: 595 correct, 0 wrong, 30 unknown, 94 no box; same 100 frames 82% vs previous best 65%; full-match hold-out 360/10/22 | Detector unchanged | $0 API | $0 API; 93% of full-match boxes named, all six teams |
+| consistent ids v1 + gap bridge | Fill 0.3-4 s gaps with low-confidence detections (speed, overlap and bumper-color checks) | `gap_bridge.py` | Clip: 644 correct, 0 wrong, 30 unknown, 45 no box, 0 switches | Detector unchanged | $0 API | $0 API; robots under trenches now on the map |
+| consistent ids v1 (temporal detector) | Same, temporal_multicamera_v1 boxes | Also NorCal QM3 | Clip: 611 correct, 14 wrong (overlapping-robot boxes); NorCal 17/20 correct, 0 wrong; hold-out 337/5/12 (Einstein), 58/2/2 (NorCal) | Detector unchanged | $0 API; optional keyframe test $0.1798 | $0 API; 94% of Einstein boxes named |
+| Hybrid shooting pilot | Claude soft-label initialization + local motion head; separate alliance fuel regressor | Human review/export/retraining; 8 weak action examples; numerical head 375 train / 194 separate-match OCR-target checks | Not an identity score; no verified shooting/attempt-count accuracy yet | Human-highlighted subjects; main-view pilot | $0 local inference; $0.1723 new Claude teaching total | No per-robot match-total claim; alliance numerical MAE 1.8267 against weak OCR targets only |
+| NorCal identity student v1 | Frozen ResNet18 + HSV, trained ridge identity head | 41 reviewed/enrollment source crops; detector fixed; experimental | QM3 later: 3/7 correct, 0 wrong, 4 unknown; QM13 transfer: 0/4 named | Same frozen detector boxes; not an independent detection score | $0 API inference; $0.7318 new V1 teaching/audit spend | Not measured; sparse identity check only |
+| NorCal identity student v2 | Same features/head/settings; 180 source crops | More QM3/QM11/QM13 early data; no default promotion | Fresh QM3: 3/9 correct, 0 wrong, 5 unknown, 1 missing (baseline 1/9); raw QM13 regression has 1 wrong, suppressed by post-hoc OCR veto | Same frozen detector boxes; no complete-path claim | $0 API inference; $0.8990 whole new phase plus $0.01 reserve | Not measured; sparse checks only |
 | baseline | Sonnet 5.5, effort medium | two images | 95% | 97% | $0.011 | about $9 |
 | best so far | Haiku 5.5 | two images, robot descriptions (`--robots start/robot_looks.json`) | 98% | 100% | $0.0009 | about $0.75 |
 | | Haiku 5.5 | one image (`--one-image`), robot descriptions | 83% (94% before the backward pass) | 96% | $0.0008 | about $0.70 |
 | | Haiku 5.5 | 2.5 frames per second (`--step 2`), two images, robot descriptions | 86% (92% before the backward pass) | 93% | $0.0010 per frame used | about $0.40 |
 | | Haiku 5.5 | two images | 94% | 96% | $0.0008 | about $0.70 |
 | | Haiku 4.5 | two images | not usable | 4% | $0.005 | — |
+| local_robot_v1 | YOLO26n | Local detector; 81 training images, 14 held-out test images | Not implemented | 98.8% recall at IoU 0.3; 89.2% precision | $0 API | $0 API for detector; full pipeline not measured |
+| local_robot_v2_regions | YOLO26n | 141 teacher-region training images, 86 validation images, same 14 full-field test images; experimental | Not implemented | 86.9% recall at IoU 0.3; 89.0% precision | $0 new API | $0 API for detector; full pipeline not measured |
+| local_robot_multivenue_regions_v1 | YOLO26n | 127 multi-venue teacher-region training images, 72 validation images, same 14 full-field test images; experimental | Not implemented | 78.6% recall at IoU 0.3; 98.5% precision | $1.4247 Haiku 5.5 | Fewer extra detections but substantially lower recall than v1; do not replace v1 |
+| auto path demo | YOLO26n v1 + ByteTrack | 20 s / 200 frames; 100 checked timestamps; approximate field projection | Anonymous IDs | 88.6% recall at IoU 0.5; 91.8% precision | $0 API | $0 API; full-match run not measured |
+| teacher audit | Haiku 5.5 | Sequential prompt, 40 checked frames after frame-0 seed; before identity cleanup | 90% | 97% matched overlap; see detection recall above | about $0.0007 | Not measured on full match |
+| identity coaching pilot | Haiku 5.5 + existing local tracks | Two crop-selection rounds; four teams accepted | 229/229 matched names; 39.4% reference coverage | Detector unchanged | $0.03116 total recorded pilot, plus $0.05 uncertain reserve | Not measured on full match |
+| distant SF camera adaptation | YOLO26n fine-tuned from v1 | Native 1080p field crop, 5 reviewed SF train frames, dedicated camera thresholds | Not measured | 4/4 far observations on 2 reserved times; no far extras; very small same-camera check | Shared round total $0.04206 plus $0.05 uncertain reserve | Not measured; SF profile only |
+| combined paths | Existing detector + local identity evidence | Mutual motion/color fragment matching; bounded estimated gap positions | Einstein 229/229 matched; 39.4% coverage, unchanged | Detector unchanged | $0 new API | Not measured; Glendale 3501 gains 44 observed path points and 20 estimated points |
+| local visual memory | Local appearance/motion + backward identity evidence | Expanded metric; 20-epoch Glendale detector adaptation; two final Haiku reviews | Einstein 229/229; 39.4% coverage | Glendale held-out 12/12 boxes, 0 extras vs 9/12, 4 extras; two frames only | Shared ledger $0.05218 recorded + $0.05 reserve / $4 cap | Six Glendale names resolved; reviews mixed, no confirmed swaps; incomplete occlusion coverage |
+| direct Glendale Haiku demo | Haiku 5.5 forward + backward tracking | 100 frames, 5 fps, same calibration as local demo | No independent checked identity key | Single held-out frame: 5/6 boxes, 0 extras; local detector 6/6 | $0.04716 for this run | Misses partly hidden 3328; view labeled video and paths together |
+| temporal multi-camera v1 | Haiku 5.5 + selective Opus 5.5; local YOLO student | 130 train images; PNW validation; later Wisconsin side check; same-pipeline Einstein replay | Einstein 377/377 matched names; 64.9% reference coverage vs 39.1% fresh baseline | Side IoU 0.5: 16 TP / 3 FP / 1 FN vs 6/24/11; small agent-labeled check | $1.240489 total / $4.90 cap; later work $0 API | Four Einstein teams; two unknown. Old 14-image test has six more extras; checkpoint stays opt-in |
+| NorCal QM3 identity focus | Frozen student detector/local memory vs temporal Claude with robot enrollment cards | Development 45–65 s; later check 90–110 s; supplemental Q11/Q13 | Local baseline: 0 correct, 7 unknown, 0 missing on seven reviewed checkpoints; candidate pending | Detection training unchanged | Opus audit $0.253016 plus subsequent inference, all within original $4.90 shared cap | Partial agent-reviewed identity check; no full-match claim or default change |
 
 Target for scouting hundreds of matches: at least 98% correct names and 95% boxes in the right place, below $1 per match.
+
+### Trained result: `local_robot_multivenue_regions_v1` (2026-11-03)
+
+The multi-venue Haiku teaching run made 1,795 billed calls across Sacramento, San Diego, Wisconsin, and Pacific Northwest championship finals. Five invalid labels were excluded without retrying. Teacher spend was **$1.4247**, inside the $2.30 run cap. The strict full-field automatic filter only retained 3 frames, so the local training set safely fell back to reviewed confident robot-region labels: 127 train images / 225 boxes, 72 validation images / 122 boxes, and the existing independent 14-image / 84-box full-field test set.
+
+YOLO26n selected epoch 4 and stopped early after 16 of 60 requested epochs. At IoU 0.5 it found 64 of 84 test robots with 3 false positives and 20 misses (95.5% precision, 76.2% recall). The existing `local_robot_v1` found 75 with 18 false positives and 9 misses (80.6% precision, 89.3% recall). The new experiment is very conservative—at IoU 0.3 it reaches 98.5% precision—but it misses too many robots to replace v1 for path tracking. Keep it as an evaluated experiment, not the default detector.
 
 ### Project: Teach a local model with Claude
 
@@ -133,7 +1662,7 @@ Prior FRC projects to learn from: [NimbleValley/auto-scout](https://github.com/N
 
 First tests:
 
-1. Train RF-DETR-S and YOLO26s on the checked clip frames, and compare how many robots each finds on held-out frames, including hidden ones.
+1. Train RF-DETR-S and YOLO26s on the checked clip frames, and compare visible-robot detections on held-out frames. The first local baseline uses the smaller YOLO26n. Evaluate continuity through fully hidden frames separately at the tracking stage.
 2. Measure bumper digit height in pixels at 1080p, and test Apple Vision and PARSeq with the 1-of-3 rule.
 3. Run BoT-SORT on the full match, and count name swaps.
 4. Only then, test whether a local AI model fixes the hard moments.
@@ -182,11 +1711,11 @@ First tests: run the same 50–100 frames of the clip through `gpt-6.1-terra` (r
 
 ### Project: Points per robot
 
-1. Make shooting windows for each robot: runs of frames with action `shooting`, joining gaps of 1–2 frames.
-2. From `overlay_timeline.csv`, find each second where the alliance fuel count goes up. Move each increase back 1–3 s, because the hub counts fuel late.
-3. Give each increase to the robot(s) of that alliance that were shooting just before it. Several shooters share it by shooting time. No shooter means "unassigned".
-4. Scale each period so the robots' totals match the official TBA count for that period.
-5. Add tower points from TBA (`autoTowerRobot1-3`, `endGameTowerRobot1-3`, in the order of the alliance's team list).
+1. Propose shooting windows, then review the subject, identity and action in video.
+2. Read dedicated alliance fuel counters separately from total match points; preserve missing/invalid OCR as unknown and account for counter delay.
+3. Keep increases unassigned unless a reviewer confirms the readings and exclusive contribution over the relevant counter context. Do not split overlapping shooters by time alone.
+4. Keep unassigned amounts explicit. Do not scale robot totals to force agreement with official alliance totals. Cross-check coverage against official data.
+5. Keep tower/foul points separate from fuel; official tower data can support a later full report.
 - Signs it works: the three robots add up to the official alliance fuel in every period, "unassigned" is under 10%, and a hand count of one robot for one shift agrees.
 
 ### Project: Everything Lovat records
@@ -234,3 +1763,62 @@ First tests: run the same 50–100 frames of the clip through `gpt-6.1-terra` (r
 
 - Make more answer keys: check more clips and matches by hand, at different venues and in crowded moments.
 - Compare video-scout reports with human scout reports in Lovat for the same matches.
+
+## Path-animation release packaging
+
+`release/run.py` creates an isolated environment, installs `release/requirements.txt`,
+selects GPU/CPU automatically, and launches `auto_paths.py` with the bundled model.
+The ZIP includes the Python/HTML sources, demo calibration, v1 weights, AGPL license,
+and a model checksum manifest. It excludes credentials, videos and environments.
+Mac runtime tested; Windows/Linux launchers have not been platform-tested.
+
+## Landmark recognition pilot
+
+### Human floor-landmark labeling
+
+`label_landmarks.py` makes a self-contained offline browser page for creating the
+ground-truth correspondences needed to calibrate a fixed broadcast camera. It reads a
+local video, writes sampled JPEG frames and `label_landmarks.html` to a **new** output
+directory, and makes no network or Claude request:
+
+```bash
+.venv/bin/python label_landmarks.py path/to/match.mp4 --out runs/casac_main_wide_labels --start 5.5 --duration 20 --every 2
+```
+
+Open the generated HTML page, select each sampled frame, and click four or more
+points that are fixed to the carpet or the field boundary. Give each point its
+top-down percentage coordinate (blue-to-red x and far-to-near y) from the game manual.
+Do not label robot positions, hub tops, or a landmark hidden by a robot. Download
+`landmark_labels.json` and keep it next to that tournament-camera preset. A stable
+wide broadcast view normally needs one calibration; cuts, replays, and zoomed views
+need separate labels or must use the rough fallback.
+
+The labeler includes field corners, center-line boundary intersections, and boundary
+midpoints. Mark every one that is visible (six to eight is preferable), then use
+**Download this frame's camera.json**. `auto_paths.py` robustly fits the homography
+from four or more correspondences and records the total/inlier landmark counts. This
+reduces the effect of one slightly misplaced click; always inspect its calibration
+preview before trusting a path.
+
+The JSON contains all sampled image points plus their known field coordinates. It is
+the human-reviewed training/validation source for a future keypoint model, and it can
+also be used to check one camera homography before drawing robot paths. The tool does
+not yet train or automatically apply a keypoint model; that deliberately remains a
+separate measured step.
+
+` .venv/bin/python -u train_landmarks.py` prepares `datasets/landmarks_v1/` and
+launches 30 epochs in `runs/landmarks_v1/`. It reuses the six rough hub/bump polygons
+in `start/prematch_labels.json` as bounding boxes. Fifty frames at 5.5–25.1 seconds
+train the detector; twenty at 35.5–45 seconds provide same-camera validation.
+Temporal separation does not demonstrate generalization to another camera or venue.
+The labels are approximate, propagated with a fixed-camera assumption, and can include
+occlusions. Inspect `datasets/landmarks_v1/labels_preview.jpg` before treating them as
+reliable annotations. No Claude requests are made. Progress is in
+`runs/landmark_jobs/v1.log`; the training wrapper prints a heartbeat every 25 seconds.
+
+This is structure recognition, not a floor-point alignment model. Hub bounding-box
+centers must not be used as coplanar floor landmarks. Accurate floor correspondences,
+separate-match testing and rejection of uncertain fits are still required before
+connecting predictions to automatic calibration. `compare_runs.py` requires robot
+identities and cannot score this six-class landmark task; no robot-answer-key score
+or field-position accuracy is claimed. Training results are pending.

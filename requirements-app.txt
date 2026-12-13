@@ -1,0 +1,4 @@
+# Desktop app (app/main.py). pywebview: WebKit on macOS, Edge WebView2 on Windows, GTK/Qt on Linux.
+pywebview>=5
+scipy
+pillow>=12
