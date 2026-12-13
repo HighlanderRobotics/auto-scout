@@ -1,0 +1,254 @@
+{
+ "runs": [
+  {
+   "run": "runs/consistent_ids_einstein_v1",
+   "score": {
+    "frames": 123,
+    "reference_boxes": 719,
+    "correct": 595,
+    "wrong": 0,
+    "unknown": 30,
+    "missing": 94,
+    "extra_named_boxes": 3,
+    "correct_coverage": 0.8275,
+    "accuracy_when_named": 1.0,
+    "name_switches": 0,
+    "per_team": {
+     "1323": {
+      "correct": 121,
+      "missing": 2
+     },
+     "2046": {
+      "correct": 90,
+      "missing": 33
+     },
+     "2910": {
+      "correct": 70,
+      "missing": 27,
+      "unknown": 19
+     },
+     "4065": {
+      "correct": 116,
+      "missing": 7
+     },
+     "4414": {
+      "unknown": 8,
+      "missing": 18,
+      "correct": 90
+     },
+     "868": {
+      "correct": 108,
+      "missing": 7,
+      "unknown": 3
+     }
+    }
+   },
+   "holdout_score": {
+    "blocks": 4,
+    "min_conf": 0.8,
+    "correct": 360,
+    "unknown": 22,
+    "wrong": 10
+   },
+   "seeded_from_bumper_reads": [
+    "2046",
+    "2910",
+    "4065",
+    "4414"
+   ],
+   "claude_keyframe_names": 0,
+   "detector": "/Users/theodoreeisemon/Documents/GitHub/auto-scout/runs/local_robot_v1/weights/best.pt",
+   "full_video_detected_boxes": 3380,
+   "full_video_named_boxes": 3154,
+   "videos": [
+    "runs/consistent_ids_einstein_v1/identity_full_match.mp4"
+   ]
+  },
+  {
+   "run": "runs/consistent_ids_einstein_v2",
+   "score": {
+    "frames": 123,
+    "reference_boxes": 719,
+    "correct": 611,
+    "wrong": 14,
+    "unknown": 29,
+    "missing": 65,
+    "extra_named_boxes": 8,
+    "correct_coverage": 0.8498,
+    "accuracy_when_named": 0.9776,
+    "name_switches": 7,
+    "per_team": {
+     "1323": {
+      "wrong": 6,
+      "missing": 2,
+      "correct": 106,
+      "unknown": 9
+     },
+     "2046": {
+      "correct": 102,
+      "missing": 21
+     },
+     "2910": {
+      "correct": 89,
+      "missing": 16,
+      "wrong": 4,
+      "unknown": 7
+     },
+     "4065": {
+      "correct": 116,
+      "wrong": 2,
+      "missing": 5
+     },
+     "4414": {
+      "unknown": 13,
+      "missing": 11,
+      "correct": 90,
+      "wrong": 2
+     },
+     "868": {
+      "correct": 108,
+      "missing": 10
+     }
+    }
+   },
+   "holdout_score": {
+    "blocks": 4,
+    "min_conf": 0.8,
+    "unknown": 12,
+    "correct": 337,
+    "wrong": 5
+   },
+   "seeded_from_bumper_reads": [
+    "2046",
+    "2910",
+    "4065",
+    "4414"
+   ],
+   "claude_keyframe_names": 0,
+   "detector": "runs/temporal_multicamera_v1/weights/best.pt",
+   "full_video_detected_boxes": 3475,
+   "full_video_named_boxes": 3273,
+   "videos": [
+    "runs/consistent_ids_einstein_v2/identity_full_match.mp4"
+   ]
+  },
+  {
+   "run": "runs/consistent_ids_norcal_qm3_v1",
+   "score": {
+    "frames": 15,
+    "reference_boxes": 20,
+    "correct": 17,
+    "wrong": 0,
+    "unknown": 0,
+    "missing": 3,
+    "extra_named_boxes": 36,
+    "correct_coverage": 0.85,
+    "accuracy_when_named": 1.0,
+    "name_switches": 0,
+    "per_team": {
+     "2204": {
+      "correct": 1
+     },
+     "3970": {
+      "correct": 9,
+      "missing": 1
+     },
+     "5104": {
+      "correct": 1
+     },
+     "7137": {
+      "correct": 5,
+      "missing": 1
+     },
+     "9470": {
+      "correct": 1,
+      "missing": 1
+     }
+    }
+   },
+   "holdout_score": {
+    "blocks": 4,
+    "min_conf": 0.8,
+    "correct": 58,
+    "unknown": 2,
+    "wrong": 2
+   },
+   "seeded_from_bumper_reads": [
+    "2204",
+    "3970",
+    "5104",
+    "7137",
+    "9470"
+   ],
+   "claude_keyframe_names": 0,
+   "detector": "runs/temporal_multicamera_v1/weights/best.pt",
+   "full_video_detected_boxes": 4687,
+   "full_video_named_boxes": 2959,
+   "videos": [
+    "runs/consistent_ids_norcal_qm3_v1/identity_full_match.mp4"
+   ]
+  }
+ ],
+ "baselines": [
+  {
+   "name": "previous best (temporal student + OCR paths), same 100 frames",
+   "predictions": "runs/ci_baseline_einstein_overnight_student_v1_teams",
+   "reference": "track/final",
+   "frames": 100,
+   "reference_boxes": 581,
+   "correct": 379,
+   "wrong": 0,
+   "unknown": 178,
+   "missing": 24,
+   "extra_named_boxes": 5,
+   "correct_coverage": 0.6523,
+   "accuracy_when_named": 1.0,
+   "name_switches": 0
+  },
+  {
+   "name": "combined paths v2, same 100 frames",
+   "predictions": "runs/ci_baseline_einstein_combined_paths_v2",
+   "reference": "track/final",
+   "frames": 100,
+   "reference_boxes": 581,
+   "correct": 229,
+   "wrong": 0,
+   "unknown": 320,
+   "missing": 32,
+   "extra_named_boxes": 2,
+   "correct_coverage": 0.3941,
+   "accuracy_when_named": 1.0,
+   "name_switches": 0
+  },
+  {
+   "name": "NEW v1 detector, same 100 frames",
+   "predictions": "runs/consistent_ids_einstein_v1_same100",
+   "reference": "track/final",
+   "frames": 100,
+   "reference_boxes": 581,
+   "correct": 479,
+   "wrong": 0,
+   "unknown": 28,
+   "missing": 74,
+   "extra_named_boxes": 3,
+   "correct_coverage": 0.8244,
+   "accuracy_when_named": 1.0,
+   "name_switches": 0
+  },
+  {
+   "name": "NEW temporal detector, same 100 frames",
+   "predictions": "runs/consistent_ids_einstein_v2_same100",
+   "reference": "track/final",
+   "frames": 100,
+   "reference_boxes": 581,
+   "correct": 488,
+   "wrong": 12,
+   "unknown": 22,
+   "missing": 59,
+   "extra_named_boxes": 1,
+   "correct_coverage": 0.8399,
+   "accuracy_when_named": 0.976,
+   "name_switches": 5
+  }
+ ]
+}

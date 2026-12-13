@@ -21,6 +21,27 @@ We tested on [Einstein Final 1 of the 2026 Championship](https://www.youtube.com
 - **The first local detector is trained.** YOLO26n trained on 81 images and matched 75 of 84 robot boxes on 14 held-out images at IoU 0.5, with 18 extra detections. This is a small same-match pilot; team identity and testing at other venues still need work. No new Claude calls were needed. Results are in [DETAILS.md](DETAILS.md#first-trained-baseline-local_robot_v1-2026-11-01).
 - **A second local experiment reused the Haiku labels.** Training on 141 confident image regions matched 70 of 84 test boxes, with 12 extras at IoU 0.5. It reduced extra detections but missed more robots, so the first model remains the preferred baseline. This round added no API charges; see [the measured result](DETAILS.md#trained-result-local_robot_v2_regions-2026-11-02).
 
+## Consistent team identity
+
+Team numbers on robots are now named **consistently across a whole match, locally and for free**
+(`consistent_ids.py`). It learns what each robot looks like from the match itself, reads bumpers
+locally, and names all tracks at once under simple rules: one team per robot, no team in two places,
+bumper color must match the alliance. Unread teams are found by elimination.
+
+- Checked Einstein clip: **82% of robot boxes named correctly with 0 wrong**, against 65% for the
+  previous best local method on the same frames. No names flip.
+- Full Einstein match: 93–94% of boxes named (all six teams), against 15% (three teams) before.
+  Hiding bumper reads one quarter at a time, names still agree with the hidden reads 94–95% of the time.
+- NorCal Qualification 3 (another venue): 17 of 20 checked robots correct, 0 wrong.
+- Remaining misses are detector boxes: robots never boxed, or one box covering two robots.
+
+```bash
+.venv/bin/python -u consistent_ids.py solve --match configs/identity_einstein_f1.json --out runs/my_identity
+.venv/bin/python render_identity_video.py --match configs/identity_einstein_f1.json --predictions runs/my_identity/predictions --reference track/final --out runs/my_identity/identity_full_match.mp4
+```
+
+Details, commands for a new match, and all scores: [DETAILS.md](DETAILS.md#consistent-team-identity-2026-12-12).
+
 ## Hybrid shooting pilot
 
 The current direction is **human-assisted shooting and fuel review** on NorCal QM3.

@@ -586,6 +586,116 @@ still needs verification with a server that supports video byte ranges.
 Sources: [Ultralytics tracking](https://docs.ultralytics.com/modes/track/),
 [OpenCV homography](https://docs.opencv.org/4.x/d9/dab/tutorial_homography.html).
 
+## Consistent team identity (2026-12-12)
+
+**Problem.** Team names on robots were inconsistent: the local pipelines (`team_paths.py`,
+visual memory, the temporal student) only name a tracker ID that has its own repeated bumper
+reads, so most boxes stay unnamed. Over the full Einstein match the old pipeline names 15% of
+robot boxes and only 3 of 6 teams. Claude-per-frame tracking is consistent but costs money,
+and swapped 868/2910 at lower prices.
+
+**Approach** (`consistent_ids.py`, `identity_metric.py`, `identity_solver.py`; all local, $0):
+
+1. **Tracklets.** Local detector + ByteTrack with a short buffer. Tracks are usually pure: on the
+   checked clip, giving each track its true majority name would cover 96% of boxes; only three
+   tracks jumped between robots.
+2. **Local evidence for every box.** Apple Vision bumper OCR (exact roster numbers only) and
+   bumper color (red/blue pixel share in the lower half of the box).
+3. **Per-match appearance model, no labels.** ResNet18 (ImageNet start; layer3/layer4 + a small
+   head trained) learns from the match itself: two crops of one track a few seconds apart are the
+   same robot; robots seen in the same frame are different robots. Nothing else is assumed.
+   Generic ImageNet features separated same-alliance robots only ~50% of the time (chance 33%);
+   the per-match model got 100% (red) and 95.5% (blue) leave-one-track-out on the checked clip.
+   About 6 minutes on Apple MPS.
+4. **Global solver.** Each track is cut where its per-box evidence switches team for a sustained
+   stretch (Viterbi, switch penalty) and at gaps over 0.5 s (ByteTrack re-finding "its" robot after
+   a loss is where it jumps objects). Then one integer program names every piece at once: one team
+   or unknown per piece; no team on two pieces seen at the same time, or too far apart for one robot
+   to drive between (900 px/s + 160 px); the wrong alliance's bumper color is penalized; exact bumper
+   reads add evidence. Teams never read anywhere start without an appearance centroid and are found
+   by elimination (the only same-colored robot left), then learn a centroid. Four rounds of
+   self-training. Boxes that suddenly grow to 1.8x their track's nearby size (two robots in one box)
+   stay unnamed.
+5. **Optional Claude keyframes** (`label` stage, paid, capped by `--cap` on
+   `datasets/consistent_ids_ledger.json`): Claude names numbered detector boxes on sparse frames;
+   names add evidence but never override the constraints.
+
+```bash
+# Free: track, read bumpers, train the per-match appearance model, solve, and score if the config has a reference.
+.venv/bin/python -u consistent_ids.py solve --match configs/identity_einstein_f1.json --out runs/my_identity 2>&1 | tee logs/my-identity.log
+# Full-match check without an answer key: hide bumper reads one quarter at a time.
+.venv/bin/python evaluate_identity_holdout.py --match configs/identity_einstein_f1.json --run runs/my_identity
+# Labeled video (green = checked reference boxes where they exist).
+.venv/bin/python render_identity_video.py --match configs/identity_einstein_f1.json --predictions runs/my_identity/predictions --reference track/final --out runs/my_identity/identity_full_match.mp4
+# Optional paid evidence (after cost approval): Claude names boxes every 2 s.
+.venv/bin/python -u consistent_ids.py label --match configs/identity_einstein_f1.json --out runs/my_identity --model claude-haiku-5-5 --every 2 --cap 1 --execute
+.venv/bin/python -u consistent_ids.py solve --match configs/identity_einstein_f1.json --out runs/my_identity --use-keyframes
+```
+
+A match config gives the extracted frames folder (`f_%04d.jpg`), `t0`, `fps`, main-camera `crop`,
+the two alliance rosters, and optionally `weights`, `looks` (robot descriptions for Claude) and a
+`reference` folder. For a new match, extract frames with
+`ffmpeg -i source.mp4 -vf fps=5 -q:v 2 -start_number 0 FRAMES/f_%04d.jpg`.
+`configs/identity_norcal_qm3.json` is an example; its checkpoint reference
+(`configs/identity_norcal_qm3_checkpoints/`) is the earlier agent-reviewed NorCal checkpoints
+converted to full-frame pixels. Outputs: `predictions/f_XXXX.json` (answer-key format plus
+`track` and `margin`), `predictions_summary.json` (every piece, its team and margin),
+`score.json`, `holdout_score.json`. `score_identity.py` scores any prediction folder: geometry-only
+one-to-one matching at IoU 0.3, then correct / wrong / unknown / missing per visible reference box.
+
+**Results** (`results/consistent_ids_v1.json`; videos and table in `runs/consistent_ids_report/index.html`
+via `serve_runs.py`):
+
+Einstein clip, mentor-checked answer key (5.5–30 s, 123 frames, 719 visible boxes):
+
+| Method | Correct | Wrong | Unknown | No box | Name changes |
+|---|---:|---:|---:|---:|---:|
+| New, local_robot_v1 detector | 595 | 0 | 30 | 94 | 0 |
+| New, temporal_multicamera_v1 detector | 611 | 14 | 29 | 65 | 7 |
+
+Same 100 frames as the previous runs (581 visible boxes):
+
+| Method | Correct | Wrong | Unknown | No box |
+|---|---:|---:|---:|---:|
+| Previous best (temporal student + OCR paths) | 379 (65%) | 0 | 178 | 24 |
+| Combined paths v2 | 229 (39%) | 0 | 320 | 32 |
+| **New, local_robot_v1 detector** | **479 (82%)** | **0** | 28 | 74 |
+| New, temporal detector | 488 (84%) | 12 | 22 | 59 |
+
+The temporal detector's wrong names are boxes that straddle or merge two overlapping robots
+(checked visually: 868/2910 crossing, 2046+4414 in one box) plus 1323 half-hidden behind the hub
+in the first second.
+
+Full Einstein match (5.5–173 s), hold-out check: hide all bumper reads in one quarter, solve, and
+compare names with the hidden exact reads (Vision confidence >= 0.8):
+
+| Detector | Correct | Wrong | Unknown | Boxes named, full match |
+|---|---:|---:|---:|---:|
+| local_robot_v1 | 360 | 10 | 22 | 3,154 / 3,380 (93%) |
+| temporal_multicamera_v1 | 337 | 5 | 12 | 3,273 / 3,475 (94%) |
+| Old pipeline (`auto_paths.py --visual-memory`, full match) | — | — | — | 523 / 3,502 (15%), 3 teams |
+
+Visual review of the hold-out disagreements found mostly two overlapping robots whose single box
+holds the other robot's bumper read, rather than the wrong robot named.
+
+NorCal Qualification 3 (different venue, camera and robots; temporal detector; five of six teams
+read from bumpers, 10339 found by elimination): **17 correct, 0 wrong, 0 unknown, 3 no box** on 20
+agent-reviewed checkpoints. On the same sets the earlier identity student v2 got 3/9 (late set) and
+3/7 (held-out); the new solver gets 7/9 and 6/7. Hold-out: 58 correct, 2 wrong, 2 unknown.
+Named boxes are 63% of all detections because this video includes pre/post-match footage and people.
+
+Optional Claude keyframes on the clip (1 s, numbered boxes): Haiku 5.5 alone named 112 correct /
+10 wrong; Sonnet 5.5 (effort low) 105 / 5. As extra solver evidence both moved the clip from 595 to
+597 correct, still 0 wrong. New spend: **$0.1798** (25 Haiku calls $0.0168, 24 Sonnet calls $0.1630),
+recorded in `datasets/consistent_ids_ledger.json`. The account then returned "credit balance is too
+low", so the method was built to need no API calls.
+
+**Limits.** Remaining gaps are detector boxes: robots never boxed (65–94 on the clip) and boxes that
+cover two robots. Unread teams depend on elimination, which needs the other two alliance teams to
+be read or learned somewhere in the match. Two matches were tested; other venues need the right
+detector (`weights` in the config) and main-camera crop. The NorCal checkpoints and hold-out reads
+are sparse and partly agent-reviewed, not exhaustive human labels. Tests: `test_identity_solver.py`.
+
 ## Confident-region training
 
 The original full-frame export accepted only four training images and one validation
@@ -1339,6 +1449,8 @@ Everything in a Lovat report is built from three inputs:
 | Run | Model | Changes | Correct names | Boxes in the right place | Cost per frame | Cost per match (840 frames) |
 |---|---|---|---|---|---|---|
 | answer key | Opus 5.5, effort medium | two images | 100% | 100% | $0.021 | about $18 |
+| consistent ids v1 (local_robot_v1) | Local tracklets + per-match appearance + global solver | `consistent_ids.py`; bumper OCR/color; no Claude needed | Clip: 595 correct, 0 wrong, 30 unknown, 94 no box; same 100 frames 82% vs previous best 65%; full-match hold-out 360/10/22 | Detector unchanged | $0 API | $0 API; 93% of full-match boxes named, all six teams |
+| consistent ids v1 (temporal detector) | Same, temporal_multicamera_v1 boxes | Also NorCal QM3 | Clip: 611 correct, 14 wrong (overlapping-robot boxes); NorCal 17/20 correct, 0 wrong; hold-out 337/5/12 (Einstein), 58/2/2 (NorCal) | Detector unchanged | $0 API; optional keyframe test $0.1798 | $0 API; 94% of Einstein boxes named |
 | Hybrid shooting pilot | Claude soft-label initialization + local motion head; separate alliance fuel regressor | Human review/export/retraining; 8 weak action examples; numerical head 375 train / 194 separate-match OCR-target checks | Not an identity score; no verified shooting/attempt-count accuracy yet | Human-highlighted subjects; main-view pilot | $0 local inference; $0.1723 new Claude teaching total | No per-robot match-total claim; alliance numerical MAE 1.8267 against weak OCR targets only |
 | NorCal identity student v1 | Frozen ResNet18 + HSV, trained ridge identity head | 41 reviewed/enrollment source crops; detector fixed; experimental | QM3 later: 3/7 correct, 0 wrong, 4 unknown; QM13 transfer: 0/4 named | Same frozen detector boxes; not an independent detection score | $0 API inference; $0.7318 new V1 teaching/audit spend | Not measured; sparse identity check only |
 | NorCal identity student v2 | Same features/head/settings; 180 source crops | More QM3/QM11/QM13 early data; no default promotion | Fresh QM3: 3/9 correct, 0 wrong, 5 unknown, 1 missing (baseline 1/9); raw QM13 regression has 1 wrong, suppressed by post-hoc OCR veto | Same frozen detector boxes; no complete-path claim | $0 API inference; $0.8990 whole new phase plus $0.01 reserve | Not measured; sparse checks only |

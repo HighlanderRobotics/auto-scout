@@ -1,0 +1,26 @@
+{
+  "name": "Einstein Final 1 (2026 Championship), full match",
+  "youtube_id": "EjF9we707DA",
+  "frames": "track/frames",
+  "t0": 5.5,
+  "fps": 5,
+  "crop": [
+    0,
+    110,
+    1920,
+    720
+  ],
+  "blue": [
+    "868",
+    "2910",
+    "2046"
+  ],
+  "red": [
+    "4065",
+    "4414",
+    "1323"
+  ],
+  "looks": "start/robot_looks.json",
+  "reference": "track/final",
+  "reference_note": "Mentor-checked answer key covers only 5.5-30 s (frames 0-122)."
+}
