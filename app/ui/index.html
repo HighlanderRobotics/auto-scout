@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Auto Scout</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<aside class="sidebar">
+  <div class="brand">
+    <svg viewBox="0 0 32 32" aria-hidden="true"><rect x="2" y="6" width="28" height="20" rx="4" fill="#13213a" stroke="#3b82f6" stroke-width="2"/><line x1="16" y1="6" x2="16" y2="26" stroke="#64748b" stroke-width="1.5"/><rect x="7" y="13" width="4" height="6" rx="1" fill="#60a5fa"/><rect x="21" y="13" width="4" height="6" rx="1" fill="#fb7185"/><path d="M5 22 C10 10, 14 24, 20 11" fill="none" stroke="#facc15" stroke-width="2" stroke-linecap="round"/></svg>
+    <div><b>Auto Scout</b><small>Robot paths from match video</small></div>
+  </div>
+  <nav>
+    <button data-view="maps" class="active"><span class="ico">▦</span>Maps</button>
+    <button data-view="new"><span class="ico">＋</span>New map</button>
+    <button data-view="jobs"><span class="ico">◷</span>Jobs <em id="jobBadge" hidden></em></button>
+  </nav>
+  <div class="sidebar-foot" id="foot">Everything runs on this computer. No API credits used.</div>
+</aside>
+
+<main>
+  <!-- Maps -->
+  <section id="view-maps" class="view active">
+    <header class="page-head">
+      <div><h1>Maps</h1><p>Each map shows where every robot drove during the autonomous period, next to the labeled video.</p></div>
+      <button class="primary" data-go="new">＋ New map</button>
+    </header>
+    <div id="mapGrid" class="grid"></div>
+    <details class="older" id="olderWrap" hidden><summary>Older experiment maps (<span id="olderCount"></span>)</summary><div id="olderGrid" class="grid"></div></details>
+  </section>
+
+  <!-- Map viewer -->
+  <section id="view-viewer" class="view viewer">
+    <header class="viewer-bar">
+      <button class="ghost" data-go="maps">‹ Maps</button>
+      <h2 id="viewerTitle"></h2>
+      <div class="spacer"></div>
+      <button class="ghost" id="viewerReveal">Show in folder</button>
+      <button class="ghost" id="viewerTab">Open in browser</button>
+      <button class="primary" id="viewerShare">Make share zip</button>
+    </header>
+    <iframe id="viewerFrame" title="Map viewer"></iframe>
+  </section>
+
+  <!-- New map -->
+  <section id="view-new" class="view">
+    <header class="page-head">
+      <div><h1>New map</h1><p>Runs the whole local pipeline: track robots, name them, fill trench passes, then draw the map.</p></div>
+    </header>
+    <form id="newForm" class="card form">
+      <div class="field">
+        <label for="fMatch">Match</label>
+        <select id="fMatch" required></select>
+        <div class="roster" id="roster"></div>
+      </div>
+      <div class="row">
+        <div class="field"><label for="fVideo">Video</label><select id="fVideo" required></select></div>
+        <div class="field"><label for="fCal">Camera calibration</label><select id="fCal" required></select></div>
+      </div>
+      <div class="row">
+        <div class="field"><label for="fStart">Autonomous starts at (video seconds)</label><input id="fStart" type="number" step="0.1" min="0" value="5.5" required></div>
+        <div class="field"><label for="fDur">Length (seconds)</label><input id="fDur" type="number" step="1" min="1" max="600" value="20" required></div>
+      </div>
+      <div class="field">
+        <label for="fReuse">Robot names</label>
+        <select id="fReuse"></select>
+        <small class="hint" id="reuseHint"></small>
+      </div>
+      <label class="check"><input type="checkbox" id="fBridge" checked> Fill trench passes and short gaps <small>(recommended)</small></label>
+      <div class="field">
+        <label for="fName">Name</label>
+        <input id="fName" required pattern="[A-Za-z0-9][A-Za-z0-9_\-]{0,60}" placeholder="einstein_f1_try2">
+        <small class="hint">Creates <code id="namePreview">runs/…_map</code>. Letters, numbers, - and _.</small>
+      </div>
+      <div class="estimate" id="estimate"></div>
+      <div class="actions"><span class="error" id="formError"></span><button class="primary big" type="submit">Start</button></div>
+    </form>
+  </section>
+
+  <!-- Jobs -->
+  <section id="view-jobs" class="view">
+    <header class="page-head"><div><h1>Jobs</h1><p>One job runs at a time. Closing the app stops a running job.</p></div></header>
+    <div id="jobList"></div>
+    <div id="jobDetail" class="card job" hidden>
+      <div class="job-head">
+        <div><h2 id="jobName"></h2><small id="jobMeta"></small></div>
+        <div class="spacer"></div>
+        <span class="pill" id="jobStatus"></span>
+        <button class="ghost danger" id="jobCancel">Stop</button>
+        <button class="primary" id="jobOpen" hidden>Open map</button>
+      </div>
+      <ol class="steps" id="jobSteps"></ol>
+      <div class="error" id="jobError"></div>
+      <div class="log-head"><b>Log</b><button class="link" id="jobLogReveal">Show log file</button></div>
+      <pre class="log" id="jobLog"></pre>
+    </div>
+  </section>
+</main>
+<div class="toast" id="toast" hidden></div>
+<script src="app.js"></script>
+</body>
+</html>

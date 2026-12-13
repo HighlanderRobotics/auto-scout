@@ -22,3 +22,4 @@ start/prematch_full.jpg
 # Scratch crops, rebuilt by the commands in the README
 overlay/
 field/
+dist/

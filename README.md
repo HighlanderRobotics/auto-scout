@@ -11,6 +11,28 @@ This repo is built to be worked on with an AI coding assistant (Claude Code). Yo
 3. Ask Claude: *"Set up this project and download the match video."*
 4. Then ask: *"Show me the labeled tracking video for the 30-second clip."*
 
+## Desktop app
+
+**Auto Scout** is a desktop app for making and viewing the 2D auto-path maps without the terminal.
+
+```bash
+bash app/build_macos.sh
+```
+
+That builds `dist/Auto Scout.app`; open it or drag it into Applications or the Dock. You can also run
+`.venv/bin/python app/main.py`. In the app:
+
+- **Maps** shows every map with a preview. Open one to see the field and the labeled video side by side,
+  or click **Share zip** to make a zip a friend can open with no setup.
+- **New map** runs the whole local pipeline: pick the match, video, camera calibration and time window.
+  Reuse an earlier robot-naming run (about 1 min) or name robots from scratch (about 15 min). No API cost.
+- **Jobs** shows each step's progress and the live log.
+
+The app is Python with a web-style UI in a native window (pywebview), so the same code runs on Windows
+(`app\launch_windows.bat`) and Linux (`app/launch_linux.sh --install`). Reading bumper numbers uses
+Apple Vision, so naming robots from scratch currently needs a Mac. Details are in
+[DETAILS.md](DETAILS.md#desktop-app-2026-12-13).
+
 ## Where we are
 
 We tested on [Einstein Final 1 of the 2026 Championship](https://www.youtube.com/watch?v=EjF9we707DA).

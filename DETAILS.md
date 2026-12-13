@@ -586,6 +586,45 @@ still needs verification with a server that supports video byte ranges.
 Sources: [Ultralytics tracking](https://docs.ultralytics.com/modes/track/),
 [OpenCV homography](https://docs.opencv.org/4.x/d9/dab/tutorial_homography.html).
 
+## Desktop app (2026-12-13)
+
+`app/` is a cross-platform desktop front end for the local identity → map pipeline. No Claude calls.
+
+| File | Role |
+|---|---|
+| `app/main.py` | Starts the backend on a free 127.0.0.1 port, opens a native window with pywebview (`--browser` for the default browser, `--no-window --port N` for server only). Closing the window stops a running job. |
+| `app/backend.py` | Standard-library HTTP server: serves `app/ui/`, serves `runs/` with byte ranges (reuses `serve_runs.RunHandler`), and a JSON API. Jobs run one at a time as subprocesses of the same interpreter, with output in `logs/app_<name>.log`. |
+| `app/ui/` | Plain HTML/CSS/JS (no build step): **Maps**, the map viewer (the run's own `animation.html` in a frame), **New map** and **Jobs**. |
+| `app/build_macos.sh` | Builds `dist/Auto Scout.app`: Info.plist, icon (`app/make_icon.py` → `.icns`), a compiled Swift launcher (`app/macos_launcher.swift`) and an ad-hoc signature. |
+| `app/launch_windows.bat`, `app/launch_linux.sh` | Windows and Linux launchers; `--install` adds a Linux menu entry. |
+| `requirements-app.txt` | `pywebview`, `scipy`, `pillow`. |
+
+API: `GET /api/state` (matches = `configs/identity_*.json`, calibrations = `configs/*camera*.json`
+with `image_points`, videos = `*.mp4` in the repo root, identity runs, maps, jobs), `POST /api/jobs`,
+`GET /api/jobs/<id>`, `POST /api/jobs/<id>/cancel`, `POST /api/share` (writes
+`runs/<map>_share.zip` with `animation.html`, `team_boxes.mp4`, `paths.mp4`, `paths.json`,
+`calibration_check.jpg`) and `POST /api/reveal`. POSTs from another web origin get 403. Names must
+match `[A-Za-z0-9][A-Za-z0-9_-]{0,60}`, and existing output folders are never overwritten.
+
+A **New map** job is `consistent_ids.py local` → `consistent_ids.py solve` → `gap_bridge.py` →
+`identity_paths.py`. With **Reuse**, only the bridge (if that run has none) and the map steps run.
+Finished folders get an `app_run.json` recording the inputs. Maps whose `identity_note` comes from
+`consistent_ids.py`, or with `app_run.json`, are listed first; older experiment maps are folded away.
+
+**Why the Mac app has a compiled launcher.** macOS blocks a shell-script `.app` from reading
+`~/Documents` (where this repo lives) and does not ask, so it exited at once. The Swift launcher is
+a real app binary: macOS can ask once for folder access, and the Python child shares the permission.
+Unsigned apps also do not launch, so the build adds an ad-hoc signature (`codesign -s -`). The app
+points at this project folder; if you move the folder, build again.
+
+**Cross-platform status.** The backend, UI and pipeline are plain Python and HTML. pywebview uses
+WebKit on macOS, Edge WebView2 on Windows and GTK or Qt WebKit on Linux, and falls back to the
+browser. Not yet tested on Windows or Linux. One step is still Mac-only: bumper OCR
+(`read_team_numbers.swift`, Apple Vision) inside `consistent_ids.py local`. The **Reuse** path and
+the map viewer need no OCR. A portable OCR backend (for example PaddleOCR or EasyOCR) would be the
+next step for naming robots from scratch on Windows or Linux. Packaging the Python environment
+itself (PyInstaller) is not done; the launchers use the project's `.venv`.
+
 ## Consistent team identity (2026-12-12)
 
 **Problem.** Team names on robots were inconsistent: the local pipelines (`team_paths.py`,
