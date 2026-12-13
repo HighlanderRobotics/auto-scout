@@ -1123,6 +1123,16 @@ observations or averages hidden estimates. The marker uses the same displayed
 coordinates as its trail. This is a display option, not an accuracy improvement;
 `paths.json` and MP4/GIF exports retain original coordinates. The default is Off.
 Existing HTML embeds its viewer code, so it needs regeneration to gain the control.
+
+**Guess hidden path: Off / On** (next to Smoothing) draws a best guess of where a robot drove while
+it was out of sight, between its last sighting and its reappearance. It is a cubic Hermite curve
+that leaves along the robot's heading over its last 0.6 s and arrives along its heading over its
+first 0.6 s after reappearing; speeds are capped at 40 field units/s, tangents at the larger of the
+straight-line distance or 10 units, and points are kept inside the field. Gaps over 8 s, and the
+time before the first or after the last sighting, stay empty. The guess is dotted with a hollow
+"TEAM?" marker, and replaces the straight dashed short-gap joins while it is on. Like smoothing,
+it is display only: `paths.json` and the MP4/GIF exports are unchanged, and it is a guess, not a
+detection. Re-render older pages (`auto_paths.py --render-paths` or `identity_paths.py`) to get it.
 The current Glendale local and Haiku demo HTML files have been refreshed without
 inference or API calls.
 

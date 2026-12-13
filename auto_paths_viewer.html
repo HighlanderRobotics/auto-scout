@@ -89,4 +89,63 @@ if(data.team_video){
  document.getElementById('box-video').href=data.team_video;
  document.querySelector('video + small').textContent='Boxes show the predicted team number on each observed robot. Unknown means identity is unresolved. Hidden-position estimates are not drawn as detections.';
 }
+</script><script>
+// "Guess hidden path": display-only best guess of where a robot drove while it was out of sight.
+// Between the last sighting and the reappearance it draws a cubic Hermite curve that leaves along the
+// robot's recent heading and arrives along its heading after it reappears. Tangents are capped so a
+// long gap cannot loop wildly, points stay inside the field, nothing is drawn before the first or
+// after the last sighting, and gaps longer than MAX_GUESS_S stay empty. Raw data and exports are unchanged.
+(function(){
+ const MAX_GUESS_S=8,MAX_SPEED=40;
+ const box=document.getElementById('smoothing').closest('section');
+ const label=document.createElement('label');label.innerHTML='Guess hidden path <select id="guess"><option value="0" selected>Off</option><option value="1">On</option></select>';
+ box.insertBefore(label,box.querySelector('small'));
+ box.querySelector('small').textContent='Smoothing reduces jitter within observed segments. Guess hidden path draws a dotted curve (hollow "?" marker) for where a robot probably went while hidden, up to '+MAX_GUESS_S+' s. Display only: raw coordinates and exported videos stay unchanged.';
+ const guessOn=()=>document.getElementById('guess').value==='1';
+ const baseTracks=displayTracks,baseJoin=estimatedJoin;
+ // When guessing, the curve replaces the straight dashed estimate across the same gap.
+ estimatedJoin=function(a,b){return guessOn()?false:baseJoin(a,b)};
+ displayTracks=function(){const tracks=baseTracks();return guessOn()?tracks.map(t=>({...t,points:t.points.filter(p=>!(p._raw||p).estimated)})):tracks};
+ function velocity(points,i,dir){
+  // Average velocity over up to 0.6 s of observed points leaving (dir=-1) or entering (dir=+1) a gap.
+  const a=points[i];let j=i;
+  for(;;){const n=j+dir;if(n<0||n>=points.length||Math.abs(points[n].t-a.t)>.6)break;
+   if(!(dir<0?connectedPts(points[n],points[j]):connectedPts(points[j],points[n])))break;j=n}
+  if(j===i)return {x:0,y:0};
+  const b=points[j],dt=a.t-b.t;let vx=(a.x-b.x)/dt,vy=(a.y-b.y)/dt;const speed=Math.hypot(vx,vy);
+  if(speed>MAX_SPEED){vx*=MAX_SPEED/speed;vy*=MAX_SPEED/speed}return {x:vx,y:vy};
+ }
+ function connectedPts(a,b){return b.t>a.t&&b.t-a.t<=data.max_gap_s&&Math.hypot(a.x-b.x,a.y-b.y)<=25}
+ const cache=new Map();
+ function gaps(track){
+  const key=track.id+'|'+document.getElementById('smoothing').value;if(cache.has(key))return cache.get(key);
+  const pts=track.points,out=[];
+  for(let i=1;i<pts.length;i++){
+   const a=pts[i-1],b=pts[i],T=b.t-a.t;if(connectedPts(a,b)||T<=0||T>MAX_GUESS_S)continue;
+   const va=velocity(pts,i-1,-1),vb=velocity(pts,i,1);
+   const chord=Math.hypot(b.x-a.x,b.y-a.y),cap=Math.max(chord,10);
+   const tan=v=>{let x=v.x*T,y=v.y*T;const m=Math.hypot(x,y);if(m>cap){x*=cap/m;y*=cap/m}return {x,y}};
+   const ta=tan(va),tb=tan(vb),samples=[];
+   const steps=Math.max(2,Math.ceil(T/.1));
+   for(let k=0;k<=steps;k++){const s=k/steps,s2=s*s,s3=s2*s;
+    const h00=2*s3-3*s2+1,h10=s3-2*s2+s,h01=-2*s3+3*s2,h11=s3-s2;
+    samples.push({t:a.t+s*T,x:Math.min(100,Math.max(0,h00*a.x+h10*ta.x+h01*b.x+h11*tb.x)),y:Math.min(100,Math.max(0,h00*a.y+h10*ta.y+h01*b.y+h11*tb.y))})}
+   out.push({start:a.t,end:b.t,samples});
+  }
+  cache.set(key,out);return out;
+ }
+ const before=draw;
+ draw=function(){before();if(!guessOn())return;const duration=Number(document.getElementById('trail').value);
+  for(const track of displayTracks()){if(hidden.has(track.id))continue;const color=`rgb(${track.color})`;
+   for(const gap of gaps(track)){if(gap.start>current)continue;
+    const shown=gap.samples.filter(p=>p.t<=current&&p.t>=current-duration);
+    ctx.save();ctx.globalAlpha=.8;ctx.strokeStyle=color;ctx.lineWidth=2.5;ctx.setLineDash([2,6]);ctx.lineCap='round';ctx.beginPath();
+    shown.forEach((p,k)=>k?ctx.lineTo(...point(p)):ctx.moveTo(...point(p)));ctx.stroke();ctx.restore();
+    if(current>gap.start&&current<gap.end){const k=gap.samples.findIndex(p=>p.t>=current),p=gap.samples[Math.max(0,k)];const [x,y]=point(p);
+     ctx.fillStyle='#152139';ctx.beginPath();ctx.arc(x,y,7,0,Math.PI*2);ctx.fill();ctx.strokeStyle=color;ctx.lineWidth=2;ctx.setLineDash([3,3]);ctx.stroke();ctx.setLineDash([]);
+     ctx.fillStyle=color;ctx.font='bold 17px system-ui';ctx.fillText(track.id+'?',x+10,y-8)}}}
+ };
+ document.getElementById('guess').onchange=()=>draw();
+ draw();
+})();
 </script></html>

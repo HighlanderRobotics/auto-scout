@@ -42,6 +42,8 @@ bumper color must match the alliance. Unread teams are found by elimination.
 
 For the 2D autonomous map with these names (all six teams; the old map showed four), run
 `identity_paths.py` (command in DETAILS.md) and open its `animation.html` through `serve_runs.py`.
+Turn on **Guess hidden path** next to Smoothing to see a dotted best guess of where a robot went while it
+was out of sight (display only).
 
 Details, commands for a new match, and all scores: [DETAILS.md](DETAILS.md#consistent-team-identity-2026-12-12).
 
