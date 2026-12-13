@@ -13,7 +13,8 @@
     <div><b>Auto Scout</b><small>Robot paths from match video</small></div>
   </div>
   <nav>
-    <button data-view="maps" class="active"><span class="ico">▦</span>Maps</button>
+    <button data-view="scout" class="active"><span class="ico">⚑</span>Scout a match</button>
+    <button data-view="maps"><span class="ico">▦</span>Maps</button>
     <button data-view="new"><span class="ico">＋</span>New map</button>
     <button data-view="jobs"><span class="ico">◷</span>Jobs <em id="jobBadge" hidden></em></button>
   </nav>
@@ -22,7 +23,59 @@
 
 <main>
   <!-- Maps -->
-  <section id="view-maps" class="view active">
+  <section id="view-scout" class="view active">
+    <header class="page-head">
+      <div><h1>Scout a match</h1><p>Give it a match video. It reads the scoreboard, follows every robot, and writes a report per team. Everything runs on this computer for free.</p></div>
+    </header>
+    <form id="scoutForm" class="card form">
+      <div class="field">
+        <label for="sSource">Match video</label>
+        <div class="inline"><input id="sSource" placeholder="Paste a YouTube link, or choose a video file" required><button type="button" class="ghost" id="sChoose">Choose file…</button></div>
+      </div>
+      <div class="field">
+        <label for="sName">Name</label>
+        <input id="sName" required pattern="[A-Za-z0-9][A-Za-z0-9_\-]{0,60}" placeholder="norcal_qm3">
+        <small class="hint">Letters, numbers, - and _. Files go in <code>matches/&lt;name&gt;</code> and <code>runs/&lt;name&gt;_…</code>.</small>
+      </div>
+      <div class="actions"><span class="error" id="scoutError"></span><button class="primary big" type="submit">Read match</button></div>
+    </form>
+    <h2 class="list-title">Matches</h2>
+    <div id="scoutList" class="grid"></div>
+  </section>
+
+  <!-- One match: teams, camera calibration, start -->
+  <section id="view-match" class="view">
+    <header class="page-head">
+      <div><button class="ghost" data-go="scout">‹ Matches</button><h1 id="mTitle"></h1><p id="mSub"></p></div>
+    </header>
+    <div class="steps-row">
+      <div class="card pane">
+        <h2><span class="num">1</span>Teams</h2>
+        <p class="hint">Read from the scoreboard. Fix any that are wrong.</p>
+        <div class="teams"><div><b class="blue-t">Blue</b><input class="team" data-side="blue"><input class="team" data-side="blue"><input class="team" data-side="blue"></div>
+        <div><b class="red-t">Red</b><input class="team" data-side="red"><input class="team" data-side="red"><input class="team" data-side="red"></div></div>
+      </div>
+      <div class="card pane grow">
+        <h2><span class="num">2</span>Camera</h2>
+        <p class="hint">The map needs to know where the field is in the video. Reuse a calibration from the same venue and camera, or click the landmarks below.</p>
+        <div class="inline"><select id="mReuse"></select><button class="ghost" id="mReuseBtn">Use it</button></div>
+      </div>
+    </div>
+    <div class="card calib">
+      <div class="calib-side">
+        <h3>Click each landmark on the video</h3>
+        <ol id="lmList" class="lm"></ol>
+        <div class="inline small"><button class="ghost" id="lmSkip">Skip this one</button><button class="ghost" id="lmUndo">Undo</button><button class="ghost" id="lmClear">Clear</button></div>
+        <div class="inline small"><button class="ghost" id="lmFrame">Show another frame</button><label class="check"><input type="checkbox" id="lmCheck"> Show fit</label></div>
+        <div id="fitInfo" class="fit"></div>
+      </div>
+      <div class="calib-view"><canvas id="calCanvas" width="1920" height="1080"></canvas><div class="hint" id="calHint">Tip: zoom view follows your mouse. Hidden landmark? Skip it; 4 is the minimum, 7 or more is better.</div></div>
+    </div>
+    <div class="actions start-row"><label class="check"><input type="checkbox" id="mQuick"> Quicker naming <small>(about 1.5 min faster, a few more unnamed boxes)</small></label>
+      <span class="error" id="mError"></span><button class="primary big" id="mStart">Start scouting</button></div>
+  </section>
+
+  <section id="view-maps" class="view">
     <header class="page-head">
       <div><h1>Maps</h1><p>Each map shows where every robot drove during the autonomous period, next to the labeled video.</p></div>
       <button class="primary" data-go="new">＋ New map</button>

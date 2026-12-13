@@ -22,6 +22,12 @@ bash app/build_macos.sh
 That builds `dist/Auto Scout.app`; open it or drag it into Applications or the Dock. You can also run
 `.venv/bin/python app/main.py`. In the app:
 
+- **Scout a match**: paste a YouTube link (or choose a video file). The app downloads it, reads the
+  scoreboard to find the start of auto and the six team numbers, and asks you to check the teams and
+  click 7 field landmarks once per camera (or reuse a calibration from the same venue). Then it names
+  every robot, draws the auto map and writes a **scouting report** per team: where it started, whether it
+  left its zone and reached the center in auto, trench vs bump crossings, teleop zone time, distance, and a
+  draft list of Lovat-style events. It does not yet measure fuel scored per robot or climbs.
 - **Maps** shows every map with a preview. Open one to see the field and the labeled video side by side,
   or click **Share zip** to make a zip a friend can open with no setup.
 - **New map** runs the whole local pipeline: pick the match, video, camera calibration and time window.

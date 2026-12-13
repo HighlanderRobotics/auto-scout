@@ -33,8 +33,10 @@ def main():
         except ImportError:
             print("pywebview not installed (pip install -r requirements-app.txt); opening the browser.", flush=True)
         else:
+            api = Api()
             window = webview.create_window("Auto Scout", url, width=1360, height=900, min_size=(980, 640),
-                                           background_color="#0b1220")
+                                           background_color="#0b1220", js_api=api)
+            api.window = window
             mac_dock_icon()
             window.events.closing += lambda: [j.cancel() for j in QUEUE.jobs.values() if j.status == "running"]
             webview.start()
@@ -42,6 +44,20 @@ def main():
             return
     webbrowser.open(url)
     wait_forever()
+
+
+class Api:
+    """Functions the page can call as window.pywebview.api.* (native dialogs)."""
+
+    def __init__(self):
+        self.window = None
+
+    def choose_video(self):
+        import webview
+        kind = getattr(webview, "FileDialog", None)
+        dialog = kind.OPEN if kind else webview.OPEN_DIALOG
+        picked = self.window.create_file_dialog(dialog, file_types=("Video files (*.mp4;*.mov;*.mkv;*.webm)", "All files (*.*)"))
+        return picked[0] if picked else None
 
 
 def mac_dock_icon():

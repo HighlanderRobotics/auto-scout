@@ -20,7 +20,7 @@ function dur(a, b) { if (!a) return ''; const s = Math.round((b || Date.now() / 
 // ------------------------------------------------------------ navigation
 function show(view) {
   document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === `view-${view}`));
-  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('active', b.dataset.view === view || (view === 'viewer' && b.dataset.view === 'maps')));
+  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('active', b.dataset.view === view || (view === 'viewer' && b.dataset.view === 'maps') || (view === 'match' && b.dataset.view === 'scout')));
   if (view === 'jobs') renderJobs();
 }
 document.querySelectorAll('nav button, [data-go]').forEach(b => b.onclick = () => show(b.dataset.view || b.dataset.go));
@@ -76,6 +76,8 @@ async function thumb(canvas, name) {
   } catch (e) { /* thumbnail is optional */ }
 }
 function openMap(m) {
+  $('#viewerShare').hidden = false; $('#viewerReveal').hidden = false;
+  $('#viewerTab').onclick = () => window.open(`/runs/${encodeURIComponent(m.name)}/animation.html`, '_blank');
   currentMap = m;
   $('#viewerTitle').textContent = m.name;
   $('#viewerFrame').src = `/runs/${encodeURIComponent(m.name)}/animation.html`;
@@ -83,7 +85,6 @@ function openMap(m) {
 }
 $('#viewerShare').onclick = () => currentMap && share(currentMap.name);
 $('#viewerReveal').onclick = () => currentMap && api('/api/reveal', {path: `runs/${currentMap.name}/animation.html`}).catch(e => toast(e.message));
-$('#viewerTab').onclick = () => currentMap && window.open(`/runs/${encodeURIComponent(currentMap.name)}/animation.html`, '_blank');
 async function share(name) {
   toast('Making the share zip…');
   try { const r = await api('/api/share', {map: name}); toast(`Saved ${r.zip} (${r.mb} MB). Send it; your friend unzips it and opens animation.html.`, 7000); refresh(); }
@@ -163,7 +164,7 @@ async function pollJob() {
   try { j = await api(`/api/jobs/${selectedJob}`); } catch (e) { $('#jobDetail').hidden = true; return; }
   $('#jobDetail').hidden = false;
   $('#jobName').textContent = j.name;
-  $('#jobMeta').textContent = `${j.meta.match} · ${j.meta.video} · start ${j.meta.start}s for ${j.meta.duration}s`;
+  $('#jobMeta').textContent = j.meta.kind === 'prepare' ? `Reading ${j.meta.source}` : `${j.meta.match} · ${j.meta.video} · start ${j.meta.start}s for ${j.meta.duration}s`;
   $('#jobStatus').className = `pill ${j.status}`; $('#jobStatus').textContent = j.status;
   $('#jobCancel').hidden = !(j.status === 'running' || j.status === 'queued');
   $('#jobOpen').hidden = j.status !== 'done';
@@ -175,10 +176,184 @@ async function pollJob() {
   if (atBottom) log.scrollTop = log.scrollHeight;
   $('#jobLogReveal').onclick = () => api('/api/reveal', {path: j.log_path}).catch(e => toast(e.message));
   $('#jobCancel').onclick = async () => { await api(`/api/jobs/${j.id}/cancel`, {}); pollJob(); };
-  $('#jobOpen').onclick = async () => { await refresh(); const m = state.maps.find(x => x.name === j.meta.map); if (m) openMap(m); };
+  $('#jobOpen').textContent = j.meta.report ? 'Open report' : j.meta.kind === 'prepare' ? 'Check teams and camera' : 'Open map';
+  $('#jobOpen').onclick = async () => {
+    await refresh();
+    if (j.meta.report) return openPage(j.name, `/runs/${encodeURIComponent(j.meta.report)}/report.html`);
+    if (j.meta.kind === 'prepare') return openMatch(j.meta.scout);
+    const m = state.maps.find(x => x.name === j.meta.map); if (m) openMap(m);
+  };
   const live = j.status === 'running' || j.status === 'queued';
   if (state.jobs.find(x => x.id === j.id)?.status !== j.status) refresh();
   if (live && $('#view-jobs').classList.contains('active')) jobTimer = setTimeout(pollJob, 1500);
 }
 setInterval(() => { if (state && state.busy) refresh(); }, 5000);
+
+// ------------------------------------------------------------ scout a match
+function openPage(title, url, mapName) {
+  currentMap = mapName ? {name: mapName} : null;
+  $('#viewerTitle').textContent = title;
+  $('#viewerFrame').src = url;
+  $('#viewerShare').hidden = !mapName; $('#viewerReveal').hidden = !mapName;
+  $('#viewerTab').onclick = () => window.open(url, '_blank');
+  show('viewer');
+}
+const statusWords = {needs_calibration: 'Check teams and camera', ready: 'Ready to scout', done: 'Scouted'};
+function renderScouts() {
+  const list = $('#scoutList');
+  list.innerHTML = state.scouts.length ? '' : '<div class="empty">No matches yet. Paste a match video above.</div>';
+  for (const m of state.scouts) {
+    const job = state.jobs.find(j => j.meta && j.meta.scout === m.name && (j.status === 'running' || j.status === 'queued'));
+    const el = document.createElement('div');
+    el.className = 'card scout-card';
+    el.innerHTML = `<h3>${esc(m.title || m.name)}</h3><div class="sub" style="color:var(--muted);font-size:12px">${esc(m.name)} · ${ago(m.modified)}</div>
+      <div class="teams-line"><span class="b">${(m.blue || []).map(esc).join(' · ')}</span> &nbsp;vs&nbsp; <span class="r">${(m.red || []).map(esc).join(' · ')}</span></div>
+      <span class="pill ${job ? 'running' : m.status === 'done' ? 'done' : 'queued'}">${job ? 'working…' : esc(statusWords[m.status] || m.status)}</span>
+      <div class="row-actions">${m.report ? '<button class="primary" data-a="report">Open report</button>' : ''}${m.map ? '<button class="ghost" data-a="map">Auto map</button>' : ''}
+      ${!m.report && !job ? '<button class="ghost" data-a="setup">Continue setup</button>' : ''}${job ? '<button class="ghost" data-a="job">Progress</button>' : ''}</div>`;
+    el.onclick = e => {
+      const a = e.target.closest('[data-a]')?.dataset.a || (m.report ? 'report' : job ? 'job' : 'setup');
+      if (a === 'report') openPage(m.title || m.name, `/runs/${encodeURIComponent(m.report)}/report.html`);
+      else if (a === 'map') openPage(`${m.title || m.name} · auto map`, `/runs/${encodeURIComponent(m.map)}/animation.html`, m.map);
+      else if (a === 'job') { selectedJob = job.id; show('jobs'); }
+      else openMatch(m.name);
+    };
+    list.appendChild(el);
+  }
+}
+const _refresh = refresh;
+refresh = async function () { await _refresh(); renderScouts(); };
+
+$('#sChoose').onclick = async () => {
+  if (window.pywebview && window.pywebview.api && window.pywebview.api.choose_video) {
+    const p = await window.pywebview.api.choose_video();
+    if (p) { $('#sSource').value = p; if (!$('#sName').value) $('#sName').value = p.split(/[\\/]/).pop().replace(/\.[^.]+$/, '').replace(/[^A-Za-z0-9_-]+/g, '_').slice(0, 60); }
+  } else toast('File picking works in the Auto Scout window. Here, paste the full path to the video file.');
+};
+$('#scoutForm').onsubmit = async e => {
+  e.preventDefault(); $('#scoutError').textContent = '';
+  try {
+    const job = await api('/api/scout', {name: $('#sName').value.trim(), source: $('#sSource').value.trim()});
+    selectedJob = job.id; watchPrepare(job.id, $('#sName').value.trim());
+    $('#sName').value = ''; $('#sSource').value = ''; await refresh(); show('jobs');
+  } catch (err) { $('#scoutError').textContent = err.message; }
+};
+function watchPrepare(jobId, name) {
+  const tick = async () => {
+    try {
+      const j = await api(`/api/jobs/${jobId}`);
+      if (j.status === 'done') { await refresh(); toast('Scoreboard read. Check the teams and calibrate the camera.'); openMatch(name); return; }
+      if (j.status === 'failed' || j.status === 'cancelled') return;
+    } catch (e) { return; }
+    setTimeout(tick, 2000);
+  };
+  setTimeout(tick, 2000);
+}
+
+// --- calibration canvas
+const cal = {name: null, detail: null, img: new Image(), frameIdx: 0, points: {}, skipped: new Set(), cur: 0, mouse: null, showFit: false, fitImg: new Image()};
+async function openMatch(name) {
+  cal.name = name; cal.points = {}; cal.skipped = new Set(); cal.cur = 0; cal.frameIdx = 0; cal.showFit = false; $('#lmCheck').checked = false;
+  const d = cal.detail = await api(`/api/scout/${encodeURIComponent(name)}`);
+  $('#mTitle').textContent = d.meta.title || name;
+  $('#mSub').textContent = `Auto starts at ${d.meta.auto_start}s of the video · ${d.meta.frame_count} frames at 5 fps · ${d.meta.source}`;
+  document.querySelectorAll('.team[data-side=blue]').forEach((el, i) => el.value = (d.meta.blue || [])[i] || '');
+  document.querySelectorAll('.team[data-side=red]').forEach((el, i) => el.value = (d.meta.red || [])[i] || '');
+  $('#mReuse').innerHTML = '<option value="">Pick a calibration to reuse…</option>' + state.calibrations.filter(c => !c.path.startsWith(`matches/${name}/`))
+    .map(c => `<option value="${esc(c.path)}">${esc(c.name)} · ${c.landmarks} points</option>`).join('');
+  if (d.calibration && d.calibration.landmarks && d.calibration.image_points) {
+    d.calibration.landmarks.forEach((k, i) => cal.points[k] = d.calibration.image_points[i]);
+    const fi = d.frames.indexOf(d.calibration.frame); cal.frameIdx = fi >= 0 ? fi : 0;
+  }
+  nextLandmark(); loadFrame(); renderLm(); showFit(d.check ? {check: d.check, residual_inches: d.calibration?.residual_inches} : null);
+  show('match');
+}
+function loadFrame() {
+  const f = cal.detail.frames[cal.frameIdx];
+  cal.img.onload = drawCal; cal.img.src = `/matches/${encodeURIComponent(cal.name)}/frames/${f}`;
+}
+function nextLandmark() {
+  const L = cal.detail.landmarks; let i = 0;
+  while (i < L.length && (cal.points[L[i].key] || cal.skipped.has(L[i].key))) i++;
+  cal.cur = i;
+}
+function renderLm() {
+  const L = cal.detail.landmarks;
+  $('#lmList').innerHTML = L.map((l, i) => `<li data-i="${i}" class="${cal.points[l.key] ? 'done' : cal.skipped.has(l.key) ? 'skip' : ''} ${i === cal.cur ? 'cur' : ''}">
+    <span class="n">${cal.points[l.key] ? '✓' : i + 1}</span><div>${esc(l.label)}${i === cal.cur ? `<small>${esc(l.hint)}</small>` : ''}</div></li>`).join('');
+  $('#lmList').querySelectorAll('li').forEach(li => li.onclick = () => { cal.cur = +li.dataset.i; cal.skipped.delete(L[cal.cur].key); renderLm(); drawCal(); });
+  const n = Object.keys(cal.points).length;
+  $('#calHint').textContent = cal.cur < L.length ? `Click: ${L[cal.cur].label}. ${n} of ${L.length} placed (4 minimum, 7+ better).` : `${n} landmarks placed. Turn on “Show fit” to check the field lines up.`;
+}
+function canvasXY(e) {
+  const c = $('#calCanvas'), r = c.getBoundingClientRect();
+  return [(e.clientX - r.left) * c.width / r.width, (e.clientY - r.top) * c.height / r.height];
+}
+function drawCal() {
+  const c = $('#calCanvas'), g = c.getContext('2d');
+  const img = cal.showFit && cal.fitImg.complete && cal.fitImg.naturalWidth ? cal.fitImg : cal.img;
+  if (!img.naturalWidth) return;
+  g.drawImage(img, 0, 0, c.width, c.height);
+  const L = cal.detail.landmarks;
+  L.forEach((l, i) => {
+    const p = cal.points[l.key]; if (!p) return;
+    g.strokeStyle = '#facc15'; g.lineWidth = 3; g.beginPath(); g.arc(p[0], p[1], 9, 0, 7); g.stroke();
+    g.fillStyle = '#facc15'; g.font = 'bold 22px system-ui'; g.fillText(String(i + 1), p[0] + 12, p[1] - 10);
+  });
+  if (cal.mouse && !cal.showFit) {  // magnifier
+    const [mx, my] = cal.mouse, z = 4, s = 90, ox = mx < c.width / 2 ? c.width - 2 * s * z / 2 - 30 : 30, oy = 30, size = s * z;
+    g.save(); g.fillStyle = '#000'; g.fillRect(ox - 3, oy - 3, size + 6, size + 6);
+    g.imageSmoothingEnabled = false; g.drawImage(cal.img, mx - s / 2, my - s / 2, s, s, ox, oy, size, size);
+    g.strokeStyle = '#facc15'; g.lineWidth = 2; g.beginPath(); g.moveTo(ox + size / 2, oy); g.lineTo(ox + size / 2, oy + size); g.moveTo(ox, oy + size / 2); g.lineTo(ox + size, oy + size / 2); g.stroke();
+    g.restore();
+  }
+}
+$('#calCanvas').onmousemove = e => { cal.mouse = canvasXY(e); drawCal(); };
+$('#calCanvas').onmouseleave = () => { cal.mouse = null; drawCal(); };
+$('#calCanvas').onclick = e => {
+  const L = cal.detail.landmarks; if (cal.cur >= L.length) return toast('All landmarks placed. Click one in the list to move it.');
+  cal.points[L[cal.cur].key] = canvasXY(e).map(v => Math.round(v * 10) / 10);
+  nextLandmark(); renderLm(); drawCal(); autoFit();
+};
+$('#lmSkip').onclick = () => { const L = cal.detail.landmarks; if (cal.cur < L.length) { cal.skipped.add(L[cal.cur].key); nextLandmark(); renderLm(); drawCal(); } };
+$('#lmUndo').onclick = () => { const L = cal.detail.landmarks; const last = [...L].reverse().find(l => cal.points[l.key]); if (last) { delete cal.points[last.key]; nextLandmark(); renderLm(); drawCal(); autoFit(); } };
+$('#lmClear').onclick = () => { cal.points = {}; cal.skipped = new Set(); nextLandmark(); renderLm(); drawCal(); showFit(null); };
+$('#lmFrame').onclick = () => { cal.frameIdx = (cal.frameIdx + 1) % cal.detail.frames.length; loadFrame(); };
+$('#lmCheck').onchange = () => { cal.showFit = $('#lmCheck').checked; drawCal(); };
+let fitTimer = null;
+function autoFit() { clearTimeout(fitTimer); if (Object.keys(cal.points).length >= 4) fitTimer = setTimeout(() => runFit({points: cal.points}), 250); }
+async function runFit(body) {
+  try {
+    const r = await api(`/api/scout/${encodeURIComponent(cal.name)}/calibrate`, {...body, frame: cal.detail.frames[cal.frameIdx]});
+    showFit(r);
+  } catch (e) { $('#fitInfo').innerHTML = `<span class="error">${esc(e.message)}</span>`; }
+}
+function showFit(r) {
+  if (!r) { $('#fitInfo').textContent = ''; cal.fitImg = new Image(); return; }
+  const res = r.residual_inches || {}, worst = Math.max(0, ...Object.values(res));
+  const L = Object.fromEntries(cal.detail.landmarks.map((l, i) => [l.key, i + 1]));
+  $('#fitInfo').innerHTML = `<b>Fit:</b> ${Object.keys(res).length} points, worst ${worst.toFixed(1)} in. ${r.advice ? esc(r.advice) : ''}<br>` +
+    Object.entries(res).map(([k, v]) => `#${L[k] || '·'} ${v.toFixed(1)} in`).join(' · ');
+  cal.fitImg = new Image(); cal.fitImg.onload = drawCal;
+  cal.fitImg.src = `/matches/${encodeURIComponent(cal.name)}/${r.check}?v=${Date.now()}`;
+  if (!$('#lmCheck').checked && Object.keys(cal.points).length >= 7) { $('#lmCheck').checked = true; cal.showFit = true; }
+}
+$('#mReuseBtn').onclick = async () => {
+  const path = $('#mReuse').value; if (!path) return toast('Pick a calibration first.');
+  cal.points = {}; await runFit({reuse: path});
+  const d = await api(`/api/scout/${encodeURIComponent(cal.name)}`); cal.detail = d;
+  if (d.calibration?.landmarks) d.calibration.landmarks.forEach((k, i) => cal.points[k] = d.calibration.image_points[i]);
+  nextLandmark(); renderLm(); $('#lmCheck').checked = true; cal.showFit = true; drawCal();
+  toast('Calibration reused. Check that the drawn field lines up with the real one before starting.', 6000);
+};
+$('#mStart').onclick = async () => {
+  $('#mError').textContent = '';
+  const blue = [...document.querySelectorAll('.team[data-side=blue]')].map(e => e.value.trim());
+  const red = [...document.querySelectorAll('.team[data-side=red]')].map(e => e.value.trim());
+  try {
+    const job = await api(`/api/scout/${encodeURIComponent(cal.name)}/start`, {blue, red, quick: $('#mQuick').checked});
+    selectedJob = job.id; await refresh(); show('jobs');
+  } catch (e) { $('#mError').textContent = e.message; }
+};
+
 refresh().catch(e => toast('Could not reach the Auto Scout backend: ' + e.message, 10000));

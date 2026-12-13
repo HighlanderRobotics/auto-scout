@@ -611,6 +611,64 @@ A **New map** job is `consistent_ids.py local` → `consistent_ids.py solve` →
 Finished folders get an `app_run.json` recording the inputs. Maps whose `identity_note` comes from
 `consistent_ids.py`, or with `app_run.json`, are listed first; older experiment maps are folded away.
 
+### Scout a match (2026-12-13)
+
+Any REBUILT match video, end to end, local and free:
+
+1. `scout_match.py prepare --name N --source URL_OR_FILE` downloads with yt-dlp (1080p max) or copies
+   the file to `matches/N/video.mp4`. It cuts the overlay band (x 400-1520, y 0-230) at 1 fps and reads
+   every text token with `read_overlay_tokens.swift` (Apple Vision; compiled once to `bin/`). In
+   `parse_tokens`, the clock is an `m:ss` token within 120 px of center; the scores are large 1-3 digit
+   tokens 50-230 px from center; the team numbers are the 2-5 digit runs 175-540 px from center below
+   y 70 (logos add stray letters). The teams are the most common triple per side. **Auto start** is 1 s
+   before the clock first shows 0:19 (it shows 0:20 until 19 s remain), refined at 5 fps. On Einstein
+   this gives 6.4 s; the repo's older 5.5 s was a pre-match frame. NorCal QM3 gives 6.0 s. It writes
+   `timeline.json` (clock and scores per second), `frames/` (5 fps, 1920x1080, from auto start, 165 s)
+   and `match.json`. Both test videos read all six teams correctly; the prepare step takes about 40 s
+   plus the download.
+2. Calibration: `field_calibration.py` lists 11 REBUILT floor landmarks (7 core, 4 optional) with manual
+   coordinates. The app shows a frame with a 4x magnifier; you click them in order or skip hidden ones,
+   and every click refits the homography and redraws the field on the frame (fit error per landmark in
+   inches). `default_crop` sets the detector region from 130 px above the projected far guardrail down
+   to the broadcast split at y 720. NorCal QM3, clicked from zoomed views: worst landmark 2.8 in.
+   You can also reuse another calibration from the same venue and camera.
+3. `scout_match.py config` (or **Start scouting**) writes `matches/N/match_config.json`: frames,
+   `t0` = auto start, crop, roster and detector `runs/temporal_multicamera_v1` (multi-venue). Then
+   `consistent_ids.py local/solve` → `gap_bridge.py` → `identity_paths.py` (auto window) →
+   `scout_report.py`.
+
+`scout_report.py` projects every named box for the whole match and reports per robot:
+
+- **Auto (0-20 s):** start position in Lovat terms, whether it left the alliance zone (past its hub's
+  far face) and reached the center line, crossings and distance seen.
+- **Teleop (23-163 s):** share of visible time in its own zone, the neutral zone and the opponent's
+  zone, hub-line crossings split into trench and bump, distance seen, and how visible it was.
+- **Alliance scores** after auto (+3 s) and final, from the overlay.
+- `lovat_draft`: START_MATCH plus CROSS events with LEFT/RIGHT_TRENCH/BUMP. Left and right are from the
+  robot's own driver station: blue's left is the far side of the main camera, red's left is the near side.
+  It is only a draft and is not uploaded.
+
+Crossings: a pass through either hub's 47 in column between two sightings at most 4 s apart. It is
+"seen" if they are at most 0.6 s apart, otherwise "guessed". Single-frame jumps over 70 in are dropped.
+Not measured yet: fuel per robot, intake, defense quality and climbs. Use official data for climbs.
+Moves faster than about 21 ft/s (250 in/s) are ignored in distance, crossings and the drawings. They
+come from a name briefly sitting on the wrong robot.
+
+**First end-to-end run through the app (NorCal QM3, from the YouTube link):** download plus overlay
+took 36 s and read all six teams and auto start 6.0 s. Calibration from 7 clicks: worst 2.8 in.
+Scouting took about 13 min (appearance training was slower on this match: 4,914 crops). The overlay
+gave final 246-571 and 46-130 after auto. Robots were visible 40-86% of teleop. 2204 was never named
+during auto, so its auto fields say "unknown". Naming is weaker at this venue than at Einstein
+(about 63% of full-match boxes named in the earlier NorCal run).
+
+**Why naming takes ~8 min now (it was ~1 min for the old auto map).** The old `auto_paths.py` ran the
+detector on the 20 s auto window only (about 100 frames). `consistent_ids.py` names robots over the
+whole match (about 830 frames), because bumper reads and appearance from later in the match are what
+make names consistent. Einstein timings: tracking 60 s, bumper OCR 90 s, **appearance training 310 s**,
+solve 3 s, gap bridge 14 s, map 13 s. Shorter training: 800 steps took 225 s and scored 588 correct /
+0 wrong (vs 595 / 0); 400 steps took 106 s and scored 563 / 15 wrong / 2 switches. The app's
+**Quicker naming** box uses 800 steps; the default stays 1200.
+
 **Why the Mac app has a compiled launcher.** macOS blocks a shell-script `.app` from reading
 `~/Documents` (where this repo lives) and does not ask, so it exited at once. The Swift launcher is
 a real app binary: macOS can ask once for folder access, and the Python child shares the permission.

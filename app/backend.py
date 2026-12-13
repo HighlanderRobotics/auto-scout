@@ -27,6 +27,7 @@ from serve_runs import RunHandler  # noqa: E402
 
 UI = ROOT / "app" / "ui"
 RUNS = ROOT / "runs"
+MATCHES = ROOT / "matches"
 LOGS = ROOT / "logs"
 NAME_OK = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,60}$")
 SHARE_FILES = ("animation.html", "team_boxes.mp4", "paths.mp4", "paths.json", "calibration_check.jpg")
@@ -59,13 +60,14 @@ def list_matches():
 
 def list_calibrations():
     out = []
-    for p in sorted((ROOT / "configs").glob("*camera*.json")):
+    for p in sorted((ROOT / "configs").glob("*camera*.json")) + sorted(MATCHES.glob("*/calibration.json")):
         try:
             c = json.loads(p.read_text())
         except (OSError, ValueError):
             continue
         if "image_points" in c:
-            out.append({"path": rel(p), "name": c.get("name", p.stem), "landmarks": len(c["image_points"])})
+            name = c.get("name", p.stem) if p.parent.parent != MATCHES else f"{p.parent.name} (clicked)"
+            out.append({"path": rel(p), "name": name, "landmarks": len(c["image_points"])})
     return out
 
 
@@ -119,7 +121,8 @@ class Job:
         self.name, self.meta = name, meta
         self.steps = [{"title": t, "cmd": c, "status": "pending", "started": None, "ended": None} for t, c in steps]
         self.status, self.error, self.created = "queued", None, time.time()
-        self.log_path = LOGS / f"app_{name}.log"
+        kind = meta.get("kind")
+        self.log_path = LOGS / (f"app_{name}_{kind}.log" if kind else f"app_{name}.log")
         self.proc = None
         self.cancelled = False
         self.lock = threading.Lock()
@@ -253,7 +256,9 @@ def finish_meta(job):
     """After a job, record what made each folder so the app can show it later."""
     if job.status != "done":
         return
-    for folder in (job.meta["ids_run"], job.meta["map"]):
+    for folder in (job.meta.get("ids_run"), job.meta.get("map")):
+        if not folder:
+            continue
         p = RUNS / folder
         if p.is_dir() and not (p / "app_run.json").exists():
             (p / "app_run.json").write_text(json.dumps({**job.meta, "made_by": "Auto Scout app", "at": time.time()}, indent=2))
@@ -284,6 +289,144 @@ def reveal(path):
         subprocess.Popen(["xdg-open", str(path if path.is_dir() else path.parent)])
 
 
+# ---------------------------------------------------------------- scout a match
+
+def match_dir(name):
+    if not NAME_OK.match(str(name)):
+        raise ValueError("Use letters, numbers, - or _ for the match name (up to 60 characters).")
+    return MATCHES / name
+
+
+def list_scouts():
+    out = []
+    for d in sorted(MATCHES.iterdir()) if MATCHES.is_dir() else []:
+        meta = read_json(d / "match.json")
+        if not meta:
+            continue
+        report = RUNS / f"{d.name}_scout" / "report.html"
+        mp = RUNS / f"{d.name}_map" / "animation.html"
+        out.append({"name": d.name, "title": meta.get("title"), "status": "done" if report.is_file() else meta.get("status"),
+                    "blue": meta.get("blue"), "red": meta.get("red"), "auto_start": meta.get("auto_start"),
+                    "report": f"{d.name}_scout" if report.is_file() else None, "map": f"{d.name}_map" if mp.is_file() else None,
+                    "calibrated": (d / "calibration.json").is_file(), "modified": (d / "match.json").stat().st_mtime})
+    return sorted(out, key=lambda m: -m["modified"])
+
+
+def scout_detail(name):
+    d = match_dir(name)
+    meta = read_json(d / "match.json")
+    if not meta:
+        raise ValueError("Match not prepared yet.")
+    from field_calibration import LANDMARKS
+    frames = sorted((d / "frames").glob("f_*.jpg"))
+    picks = [frames[i].name for i in (0, 50, 150, 400) if i < len(frames)]
+    timeline = read_json(d / "timeline.json") or {}
+    return {"meta": meta, "frames": picks, "votes": timeline.get("teams_votes"),
+            "calibration": read_json(d / "calibration.json"),
+            "check": "calibration_check.jpg" if (d / "calibration_check.jpg").is_file() else None,
+            "landmarks": [{"key": k, "label": lbl, "hint": hint} for k, lbl, _, hint in LANDMARKS]}
+
+
+def calibrate(name, body):
+    """Fit clicked landmarks (or reuse another calibration's clicks) and draw the check image."""
+    import cv2
+    import field_calibration as FC
+    d = match_dir(name)
+    frame = str(body.get("frame") or "f_0000.jpg")
+    if not re.fullmatch(r"f_\d{4}\.jpg", frame) or not (d / "frames" / frame).is_file():
+        raise ValueError("Frame not found.")
+    if body.get("reuse"):
+        src = ROOT / str(body["reuse"])
+        cal = read_json(src) if src.is_file() and ROOT in src.resolve().parents else None
+        if not cal or "image_points" not in cal:
+            raise ValueError("That calibration could not be read.")
+        keys = cal.get("landmarks")
+        if keys and all(k in FC.LANDMARK_BY_KEY for k in keys):
+            points = dict(zip(keys, cal["image_points"]))
+        else:  # older calibrations: refit from their own point pairs
+            points = None
+            import numpy as np
+            H, _ = cv2.findHomography(np.array(cal["image_points"], float), np.array(cal["field_points"], float), 0)
+            res = {"reused": 0.0}
+    else:
+        points = {k: [float(v[0]), float(v[1])] for k, v in (body.get("points") or {}).items() if k in FC.LANDMARK_BY_KEY}
+    if points is not None:
+        H, res = FC.fit(points)
+    crop = FC.default_crop(H)
+    if body.get("crop_bottom"):
+        crop[3] = int(min(1080, max(crop[1] + 200, int(body["crop_bottom"]))))
+    image = cv2.imread(str(d / "frames" / frame))
+    cv2.imwrite(str(d / "calibration_check.jpg"), FC.draw_check(image, H, points, crop))
+    if points is not None:
+        cal = FC.calibration_json(H, points, res, f"{name} camera", crop)
+    else:
+        cal = {**cal, "crop": crop, "name": f"{name} camera (from {Path(body['reuse']).name})"}
+    cal["frame"] = frame
+    (d / "calibration.json").write_text(json.dumps(cal, indent=2))
+    worst = max(res.values()) if res else 0
+    return {"residual_inches": res, "worst_inches": worst, "crop": crop, "check": "calibration_check.jpg",
+            "advice": "Looks good." if worst <= 12 else "One click looks off by more than a foot; check the highlighted points."}
+
+
+def plan_prepare(body):
+    name = str(body.get("name", "")).strip()
+    d = match_dir(name)
+    source = str(body.get("source", "")).strip()
+    if not source:
+        raise ValueError("Paste a YouTube link or choose a video file.")
+    if not re.match(r"https?://", source):
+        p = Path(source).expanduser()
+        if not p.is_file():
+            raise ValueError(f"Video file not found: {source}")
+        source = str(p.resolve())
+    elif not re.match(r"https?://([a-z0-9-]+\.)*(youtube\.com|youtu\.be)/", source):
+        raise ValueError("Only YouTube links can be downloaded; for other sites save the video and choose the file.")
+    if (d / "match.json").exists() and not body.get("again"):
+        raise ValueError(f"matches/{name} already exists. Pick another name.")
+    steps = [("Get the video and read the scoreboard", [python(), "-u", "scout_match.py", "prepare", "--name", name, "--source", source])]
+    return Job(name, steps, {"kind": "prepare", "scout": name, "source": source})
+
+
+def plan_scout(name, body):
+    import scout_match
+    d = match_dir(name)
+    blue = [str(t).strip() for t in body.get("blue", [])]
+    red = [str(t).strip() for t in body.get("red", [])]
+    if len(blue) != 3 or len(red) != 3 or not all(re.fullmatch(r"\d{1,5}", t) for t in blue + red) or len(set(blue + red)) != 6:
+        raise ValueError("Enter six different team numbers, three per alliance.")
+    if not (d / "calibration.json").is_file():
+        raise ValueError("Calibrate the camera first.")
+    ids, mp, rep = RUNS / f"{name}_ids", RUNS / f"{name}_map", RUNS / f"{name}_scout"
+    for p in (ids, mp, rep):
+        if p.exists():
+            raise ValueError(f"runs/{p.name} already exists (this match was already scouted).")
+    cfg_path = scout_match.write_config(name, blue, red, rel(d / "calibration.json"))
+    meta = read_json(d / "match.json")
+    py, m, cal = python(), rel(cfg_path), rel(d / "calibration.json")
+    steps_flag = ["--metric-steps", "800"] if body.get("quick") else []
+    steps = [("Track robots and read bumpers", [py, "-u", "consistent_ids.py", "local", "--match", m, "--out", rel_new(ids)] + steps_flag),
+             ("Name every robot", [py, "-u", "consistent_ids.py", "solve", "--match", m, "--out", rel_new(ids)]),
+             ("Fill trench passes and short gaps", [py, "-u", "gap_bridge.py", "--match", m, "--run", rel_new(ids)]),
+             ("Draw the auto path map", [py, "-u", "identity_paths.py", "--match", m, "--run", rel_new(ids), "--calibration", cal,
+                                         "--video", meta["video"], "--start", f"{meta['auto_start']:g}", "--duration", "20",
+                                         "--out", rel_new(mp)]),
+             ("Write the scouting report", [py, "-u", "scout_report.py", "--match", m, "--run", rel_new(ids), "--calibration", cal,
+                                            "--timeline", rel(d / "timeline.json"), "--map-link", f"../{mp.name}/animation.html",
+                                            "--out", rel_new(rep)])]
+    return Job(name, steps, {"kind": "scout", "scout": name, "match": m, "video": meta["video"], "start": meta["auto_start"],
+                             "duration": 20, "ids_run": ids.name, "map": mp.name, "report": rep.name})
+
+
+def list_reports():
+    out = []
+    for p in RUNS.glob("*_scout/report.json") if RUNS.is_dir() else []:
+        r = read_json(p) or {}
+        out.append({"name": p.parent.name, "title": r.get("title"), "score": r.get("score"),
+                    "teams": [{"team": x["team"], "alliance": x["alliance"]} for x in r.get("robots", [])],
+                    "modified": p.stat().st_mtime})
+    return sorted(out, key=lambda r: -r["modified"])
+
+
 # ---------------------------------------------------------------- HTTP
 
 class AppHandler(RunHandler):
@@ -294,7 +437,12 @@ class AppHandler(RunHandler):
 
     def translate_path(self, path):
         p = unquote(urlparse(path).path)
-        base, rest = (RUNS, p[len("/runs/"):]) if p.startswith("/runs/") else (UI, p.lstrip("/") or "index.html")
+        if p.startswith("/runs/"):
+            base, rest = RUNS, p[len("/runs/"):]
+        elif p.startswith("/matches/"):
+            base, rest = MATCHES, p[len("/matches/"):]
+        else:
+            base, rest = UI, p.lstrip("/") or "index.html"
         target = (base / rest).resolve()
         return str(target) if target == base or base in target.parents else str(base / "__missing__")
 
@@ -319,8 +467,14 @@ class AppHandler(RunHandler):
         if path == "/api/state":
             return self.send_json({"matches": list_matches(), "calibrations": list_calibrations(),
                                    "videos": list_videos(), "identity_runs": list_identity_runs(),
-                                   "maps": list_maps(), "platform": platform.system(), "busy": QUEUE.busy(),
+                                   "maps": list_maps(), "scouts": list_scouts(), "reports": list_reports(),
+                                   "platform": platform.system(), "busy": QUEUE.busy(),
                                    "jobs": [QUEUE.jobs[i].view(tail=0) for i in reversed(QUEUE.order)]})
+        if path.startswith("/api/scout/"):
+            try:
+                return self.send_json(scout_detail(path.split("/")[3]))
+            except ValueError as e:
+                return self.send_json({"error": str(e)}, 400)
         if path.startswith("/api/jobs/"):
             job = QUEUE.jobs.get(path.rsplit("/", 1)[-1])
             if job is None:
@@ -345,6 +499,12 @@ class AppHandler(RunHandler):
                 if job:
                     job.cancel()
                 return self.send_json({"ok": True})
+            if path == "/api/scout":
+                return self.send_json(QUEUE.add(plan_prepare(data)).view())
+            if path.startswith("/api/scout/") and path.endswith("/calibrate"):
+                return self.send_json(calibrate(path.split("/")[3], data))
+            if path.startswith("/api/scout/") and path.endswith("/start"):
+                return self.send_json(QUEUE.add(plan_scout(path.split("/")[3], data)).view())
             if path == "/api/share":
                 z = make_share_zip(str(data.get("map", "")))
                 if data.get("reveal", True):
