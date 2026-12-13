@@ -103,7 +103,7 @@ class MapTests(unittest.TestCase):
                 {"team": "4", "box": [900, 500, 1000, 600], "track": 1},
                 {"team": "unknown", "box": [400, 500, 500, 600], "track": 2}]}))
         cfg = dict(CFG, fps=5, teams=CFG["teams"])
-        data = build(cfg, pred, Path("configs/einstein_final1_camera.json"), 5.5, 20, "video.mp4")
+        data = build(cfg, pred, Path("configs/einstein_final1_camera_v2.json"), 5.5, 20, "video.mp4")
         self.assertEqual([t["team"] for t in data["tracks"]], ["4"])
         self.assertEqual(len(data["tracks"][0]["points"]), 3)
         self.assertEqual(data["summary"]["unresolved_track_ids"], 1)

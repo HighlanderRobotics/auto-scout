@@ -509,7 +509,7 @@ checkpoint, or use the default `runs/local_robot_v1/weights/best.pt`.
 .venv/bin/python auto_paths.py 'https://www.youtube.com/watch?v=EjF9we707DA' --out runs/my_auto_paths
 
 # Existing video, explicit calibration, optional answer-key comparison:
-.venv/bin/python auto_paths.py einstein_final_1.mp4 --calibration configs/einstein_final1_camera.json --out runs/my_local_paths --reference track/final
+.venv/bin/python auto_paths.py einstein_final_1.mp4 --calibration configs/einstein_final1_camera_v2.json --out runs/my_local_paths --reference track/final
 
 # Other camera: prepare a clickable reference image, then export camera.json.
 .venv/bin/python auto_paths.py 'YOUTUBE_URL' --prepare --auto-start VIDEO_SECONDS --out runs/camera_setup
@@ -638,7 +638,7 @@ synchronized `team_boxes.mp4`. Einstein auto (5.5–25.5 s) now shows all six te
 team map showed four. Free; uses the approximate demo calibration.
 
 ```bash
-.venv/bin/python identity_paths.py --match configs/identity_einstein_f1.json --run runs/my_identity --calibration configs/einstein_final1_camera.json --video einstein_final_1.mp4 --start 5.5 --duration 20 --out runs/my_identity_map
+.venv/bin/python identity_paths.py --match configs/identity_einstein_f1.json --run runs/my_identity --calibration configs/einstein_final1_camera_v2.json --video einstein_final_1.mp4 --start 5.5 --duration 20 --out runs/my_identity_map
 .venv/bin/python serve_runs.py   # open http://127.0.0.1:8766/my_identity_map/animation.html
 ```
 
@@ -921,7 +921,7 @@ the one-class detector itself does not learn team numbers.
 Reproduction, all local and with **new output directories**:
 
 ```bash
-.venv/bin/python auto_paths.py einstein_final_1.mp4 --calibration configs/einstein_final1_camera.json --weights runs/temporal_multicamera_v1/weights/best.pt --teams 868,2910,2046,4065,4414,1323 --blue-teams 868,2910,2046 --red-teams 4065,4414,1323 --visual-memory --reference track/final --out runs/my_student_check
+.venv/bin/python auto_paths.py einstein_final_1.mp4 --calibration configs/einstein_final1_camera_v2.json --weights runs/temporal_multicamera_v1/weights/best.pt --teams 868,2910,2046,4065,4414,1323 --blue-teams 868,2910,2046 --red-teams 4065,4414,1323 --visual-memory --reference track/final --out runs/my_student_check
 .venv/bin/python evaluate_team_paths.py runs/my_student_check/memory/teams/paths.json --out runs/my_student_score
 ```
 
@@ -1123,6 +1123,20 @@ observations or averages hidden estimates. The marker uses the same displayed
 coordinates as its trail. This is a display option, not an accuracy improvement;
 `paths.json` and MP4/GIF exports retain original coordinates. The default is Off.
 Existing HTML embeds its viewer code, so it needs regeneration to gain the control.
+
+**Field positions (calibration v2, 2026-12-12).** The first map used a rough four-corner guess, which
+pulled robots toward the middle and put robots at the far ramp next to the hub. The Einstein camera
+is now calibrated from seven floor landmarks clicked on the pre-match frame against REBUILT manual
+geometry (field 651.2 x 317.7 in; 47 in hubs centered across the width, alliance-side face 158.6 in
+from the wall; 73 x 44.4 in bumps beside each hub): the four near hub-base corners, the center line at
+the far guardrail and the two near bump corners. Fit error is 1-6 in per landmark
+(`configs/einstein_final1_camera_v2.json`). The check image `docs/images/einstein_calibration_v2.jpg`
+draws the field outline, hubs, bumps and trenches back onto the video; they line up with the real
+structures. Each robot's position is the bottom center of its box (the near bumper on the floor),
+moved 15 in away from the camera to the robot center (`identity_paths.py --center-offset-in`). The
+map now draws hubs and bumps at their manual sizes and positions (`FIELD_ELEMENTS` in auto_paths.py).
+Still approximate: landmarks were picked by eye, the hub corners sit on the 6.5 in bump tops, and
+robots far from the camera or partly hidden have less exact box bottoms.
 
 **Guess hidden path: Off / On** (next to Smoothing) draws a best guess of where a robot drove while
 it was out of sight, between its last sighting and its reappearance. It is a cubic Hermite curve

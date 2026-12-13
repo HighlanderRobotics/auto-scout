@@ -18,13 +18,18 @@ from PIL import Image, ImageDraw, ImageFont
 
 ROOT = Path(__file__).resolve().parent
 KNOWN_VIDEO = "EjF9we707DA"
-# Normalized schematic landmarks, not a surveyed field drawing.
+# REBUILT manual geometry (5.2-5.5) in field percent: 651.2 x 317.7 in field; 47 in hubs centered across the
+# width with their alliance-side face 158.6 in from the alliance wall (center 182.1 in); 73 x 44.4 in bumps on
+# either side of each hub. x runs blue wall -> red wall, y far guardrail -> near guardrail.
+_L, _W = 651.2, 317.7
+_HUB_X = {"blue": 182.1 / _L * 100, "red": (_L - 182.1) / _L * 100}
 FIELD_ELEMENTS = [
-    {"kind": "hub", "alliance": side, "x": x, "y": 50, "width": 7.2, "height": 15}
-    for side, x in (("blue", 33.333333), ("red", 66.666667))
+    {"kind": "hub", "alliance": side, "x": round(x, 4), "y": 50, "width": round(47 / _L * 100, 4), "height": round(47 / _W * 100, 4)}
+    for side, x in _HUB_X.items()
 ] + [
-    {"kind": "ramp", "alliance": side, "x": x, "y": y, "width": 6.8, "height": 21}
-    for side, x in (("blue", 33.333333), ("red", 66.666667)) for y in (29, 71)
+    {"kind": "ramp", "alliance": side, "x": round(x, 4), "y": round(y / _W * 100, 4),
+     "width": round(44.4 / _L * 100, 4), "height": round(73 / _W * 100, 4)}
+    for side, x in _HUB_X.items() for y in (98.85, 218.85)
 ]
 os.environ.setdefault("YOLO_CONFIG_DIR", str(ROOT / ".venv/ultralytics"))
 os.environ.setdefault("MPLCONFIGDIR", str(ROOT / ".venv/matplotlib"))
@@ -174,7 +179,7 @@ def render_animation(data, out):
     """Render saved coordinates without re-downloading or running the detector."""
     import imageio_ffmpeg
     data["field_elements"] = [dict(e) for e in FIELD_ELEMENTS]
-    data["field_elements_note"] = "Schematic hub/basket and ramp placement; no fuel rendered. Not surveyed geometry."
+    data["field_elements_note"] = "Hub and bump footprints at REBUILT manual positions; no fuel or trenches drawn."
     (out/"paths.json").write_text(json.dumps(data,indent=2)+"\n")
     template=(ROOT/"auto_paths_viewer.html").read_text()
     (out/"animation.html").write_text(template.replace("__PATH_DATA__",json.dumps(data).replace("<","\\u003c")))
@@ -271,7 +276,7 @@ def main():
     if not 1<=args.fps<=30 or not 0<args.duration<=180 or args.min_track_frames<1 or not 0<args.confidence<1 or args.max_gap<=0:
         parser.error("Invalid frame rate, duration, confidence or track settings")
     if args.calibration is None and youtube_id(args.source)==KNOWN_VIDEO and not args.prepare:
-        args.calibration=ROOT/"configs/einstein_final1_camera.json"
+        args.calibration=ROOT/"configs/einstein_final1_camera_v2.json"
     calibration,matrix=(load_calibration(args.calibration) if args.calibration else (None,None))
     if args.weights is None:
         args.weights=ROOT/(calibration or {}).get('detector_weights','runs/local_robot_v1/weights/best.pt')

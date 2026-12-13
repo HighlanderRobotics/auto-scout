@@ -1,0 +1,90 @@
+{
+  "name": "Einstein Final 1 main camera, landmark calibration v2",
+  "image_size": [
+    1920,
+    1080
+  ],
+  "crop": [
+    0,
+    110,
+    1920,
+    720
+  ],
+  "image_points": [
+    [
+      398.0,
+      450.0
+    ],
+    [
+      550.0,
+      457.0
+    ],
+    [
+      1368.0,
+      466.0
+    ],
+    [
+      1520.0,
+      461.0
+    ],
+    [
+      957.0,
+      281.0
+    ],
+    [
+      468.0,
+      598.0
+    ],
+    [
+      1449.0,
+      588.0
+    ]
+  ],
+  "field_points": [
+    [
+      24.355,
+      57.3969
+    ],
+    [
+      31.5725,
+      57.3969
+    ],
+    [
+      68.4275,
+      57.3969
+    ],
+    [
+      75.645,
+      57.3969
+    ],
+    [
+      50.0,
+      0.0
+    ],
+    [
+      31.3729,
+      80.3746
+    ],
+    [
+      68.6271,
+      80.3746
+    ]
+  ],
+  "landmarks": [
+    "blue hub near face, alliance-wall corner (base on bump top)",
+    "blue hub near face, center-side corner",
+    "red hub near face, center-side corner",
+    "red hub near face, alliance-wall corner",
+    "center line meets far guardrail",
+    "blue near bump, center-side floor corner at trench",
+    "red near bump, center-side floor corner at trench"
+  ],
+  "field_inches": [
+    651.2,
+    317.7
+  ],
+  "auto_start_s": 5.5,
+  "youtube_id": "EjF9we707DA",
+  "approximate": true,
+  "note": "Seven floor landmarks hand-picked on the pre-match frame (f_0000) against REBUILT manual geometry: 651.2 x 317.7 in field, 47 in hubs centered across the width 158.6 in from each alliance wall (near face 182.35 in from the far guardrail), 73 x 44.4 in bumps beside each hub. x = blue wall to red wall, y = far guardrail to near guardrail, both in percent. Hub-base corners sit on the 6.5 in bump top, so they are slightly above the floor. Fixed camera only; not surveyed."
+}

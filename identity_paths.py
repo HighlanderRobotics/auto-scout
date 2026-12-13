@@ -5,7 +5,7 @@ in time, fills only short bounded gaps (dashed, marked estimated), and renders a
 paths.mp4/gif and a synchronized team_boxes.mp4. No detection, training or API calls.
 Usage:
   .venv/bin/python identity_paths.py --match configs/identity_einstein_f1.json --run runs/consistent_ids_einstein_v1 \
-      --calibration configs/einstein_final1_camera.json --video einstein_final_1.mp4 --start 5.5 --duration 20 --out runs/my_identity_map
+      --calibration configs/einstein_final1_camera_v2.json --video einstein_final_1.mp4 --start 5.5 --duration 20 --out runs/my_identity_map
 """
 import argparse
 import json
@@ -22,8 +22,18 @@ PALETTE = {"blue": [(70, 150, 255), (0, 215, 215), (175, 120, 255)],
            "red": [(255, 70, 70), (255, 170, 30), (255, 110, 200)]}
 
 
-def build(cfg, predictions, calibration_path, start, duration, source):
+def robot_center(box, matrix, offset_pct):
+    """Project the box's bottom center (the near bumper's floor edge), then move half a robot away from the camera."""
+    field = field_position(box, matrix)
+    if field is None:
+        return None
+    return [field[0], round(max(0.0, field[1] - offset_pct), 4)]
+
+
+def build(cfg, predictions, calibration_path, start, duration, source, center_offset_in=15.0):
     calibration, matrix = load_calibration(calibration_path)
+    inches = calibration.get("field_inches", [651.2, 317.7])
+    offset_pct = center_offset_in / inches[1] * 100
     frames, points, unknown_ids, out_of_field = [], defaultdict(list), set(), 0
     for path in sorted(Path(predictions).glob("f_*.json")):
         data = json.loads(path.read_text())
@@ -35,7 +45,7 @@ def build(cfg, predictions, calibration_path, start, duration, source):
         for r in data["robots"]:
             named = r["team"] != "unknown"
             identifier = f"{r['team']}:{r['track']}" if named else f"u{r['track']}"
-            field = field_position(r["box"], matrix)
+            field = robot_center(r["box"], matrix, offset_pct)
             robots.append({"id": identifier, "box": r["box"], "confidence": r.get("detector_confidence", 1.0), "field": field})
             if not named:
                 unknown_ids.add(identifier)
@@ -64,7 +74,7 @@ def build(cfg, predictions, calibration_path, start, duration, source):
         "summary": {"frames": len(frames), "shown_track_ids": len(tracks), "unresolved_track_ids": len(unknown_ids),
                     "out_of_field_observations": out_of_field,
                     "estimated_path_points": sum(bool(p.get("estimated")) for t in tracks for p in t["points"])},
-        "limitations": ["Field positions use the approximate demo calibration; not surveyed coordinates.",
+        "limitations": ["Field positions use a seven-landmark hand-picked camera calibration (about 1-6 in fit error); robot centers are estimated 15 in behind the near bumper edge.",
                         "Robots the detector never boxed have no points; boxes over two robots stay unnamed."],
     }
 
@@ -77,12 +87,14 @@ def main():
     p.add_argument("--video", type=Path, required=True, help="original full-frame source video")
     p.add_argument("--start", type=float, required=True, help="video seconds where the window (autonomous) starts")
     p.add_argument("--duration", type=float, default=20)
+    p.add_argument("--center-offset-in", type=float, default=15.0,
+                   help="inches from the near bumper edge (box bottom) to the robot center, away from the camera")
     p.add_argument("--out", type=Path, required=True)
     a = p.parse_args()
     if a.out.exists():
         p.error("Choose a new output folder")
     cfg = load_match(a.match)
-    data = build(cfg, a.run / "predictions", a.calibration, a.start, a.duration, a.video)
+    data = build(cfg, a.run / "predictions", a.calibration, a.start, a.duration, a.video, a.center_offset_in)
     a.out.mkdir(parents=True)
     from render_team_boxes import render_team_boxes
     render_team_boxes(data, a.video, a.out / "team_boxes.mp4")
