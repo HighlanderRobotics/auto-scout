@@ -632,6 +632,16 @@ and swapped 868/2910 at lower prices.
 .venv/bin/python -u consistent_ids.py solve --match configs/identity_einstein_f1.json --out runs/my_identity --use-keyframes
 ```
 
+**2D auto-path map with these names** (`identity_paths.py`): projects every named box through the
+camera calibration into the existing auto-path viewer, one path per team, short gaps dashed, and a
+synchronized `team_boxes.mp4`. Einstein auto (5.5–25.5 s) now shows all six teams; the previous
+team map showed four. Free; uses the approximate demo calibration.
+
+```bash
+.venv/bin/python identity_paths.py --match configs/identity_einstein_f1.json --run runs/my_identity --calibration configs/einstein_final1_camera.json --video einstein_final_1.mp4 --start 5.5 --duration 20 --out runs/my_identity_map
+.venv/bin/python serve_runs.py   # open http://127.0.0.1:8766/my_identity_map/animation.html
+```
+
 A match config gives the extracted frames folder (`f_%04d.jpg`), `t0`, `fps`, main-camera `crop`,
 the two alliance rosters, and optionally `weights`, `looks` (robot descriptions for Claude) and a
 `reference` folder. For a new match, extract frames with

@@ -94,6 +94,21 @@ class SolverTests(unittest.TestCase):
             self.assertEqual(len(teams), len(set(teams)))
 
 
+class MapTests(unittest.TestCase):
+    def test_named_boxes_become_team_paths_and_unknowns_stay_off_the_map(self):
+        from identity_paths import build
+        pred = Path(tempfile.mkdtemp())
+        for i in range(3):
+            (pred / f"f_{i:04d}.json").write_text(json.dumps({"time_s": 5.5 + i / 5, "robots": [
+                {"team": "4", "box": [900, 500, 1000, 600], "track": 1},
+                {"team": "unknown", "box": [400, 500, 500, 600], "track": 2}]}))
+        cfg = dict(CFG, fps=5, teams=CFG["teams"])
+        data = build(cfg, pred, Path("configs/einstein_final1_camera.json"), 5.5, 20, "video.mp4")
+        self.assertEqual([t["team"] for t in data["tracks"]], ["4"])
+        self.assertEqual(len(data["tracks"][0]["points"]), 3)
+        self.assertEqual(data["summary"]["unresolved_track_ids"], 1)
+
+
 class ScoreTests(unittest.TestCase):
     def test_counts(self):
         ref, pred = Path(tempfile.mkdtemp()), Path(tempfile.mkdtemp())
