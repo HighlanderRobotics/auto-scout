@@ -87,6 +87,8 @@ def main():
     p.add_argument("--video", type=Path, required=True, help="original full-frame source video")
     p.add_argument("--start", type=float, required=True, help="video seconds where the window (autonomous) starts")
     p.add_argument("--duration", type=float, default=20)
+    p.add_argument("--predictions-name", default=None,
+                   help="predictions folder inside --run; default predictions_bridged (gap_bridge.py) if present, else predictions")
     p.add_argument("--center-offset-in", type=float, default=15.0,
                    help="inches from the near bumper edge (box bottom) to the robot center, away from the camera")
     p.add_argument("--out", type=Path, required=True)
@@ -94,7 +96,9 @@ def main():
     if a.out.exists():
         p.error("Choose a new output folder")
     cfg = load_match(a.match)
-    data = build(cfg, a.run / "predictions", a.calibration, a.start, a.duration, a.video, a.center_offset_in)
+    name = a.predictions_name or ("predictions_bridged" if (a.run / "predictions_bridged").is_dir() else "predictions")
+    print(f"using {a.run / name}", flush=True)
+    data = build(cfg, a.run / name, a.calibration, a.start, a.duration, a.video, a.center_offset_in)
     a.out.mkdir(parents=True)
     from render_team_boxes import render_team_boxes
     render_team_boxes(data, a.video, a.out / "team_boxes.mp4")

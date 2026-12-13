@@ -1,0 +1,187 @@
+"""Bridge short gaps in each team's track with lower-confidence detections the tracker dropped.
+
+Robots driving under a TRENCH are partly covered by its roof, so the detector's confidence drops and
+ByteTrack (which needs two confident frames in a row to start a track) never confirms them. The map
+then joins the last and next sightings with a straight line, often across a BUMP. This step finds,
+for every gap of 0.3-4 s between two named sightings of one team, the best chain of raw detections
+(confidence >= --min-conf) that links the exit box to the re-entry box at physical speeds, and adds
+those boxes to that team with "bridged": true. Boxes that overlap a robot already in the frame, chains
+that skip too much, and boxes two teams both want are rejected. Local only; no training or API calls.
+
+  .venv/bin/python gap_bridge.py --match configs/identity_einstein_f1.json --run runs/consistent_ids_einstein_v1
+writes RUN/predictions_bridged/ and RUN/gap_bridge.json; score it with score_identity.py.
+"""
+import argparse
+import json
+import shutil
+from collections import defaultdict
+from pathlib import Path
+
+import cv2
+
+from consistent_ids import bumper_alliance, crop_box, load_match
+
+
+def iou(a, b):
+    ix = max(0.0, min(a[2], b[2]) - max(a[0], b[0]))
+    iy = max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
+    inter = ix * iy
+    union = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter
+    return inter / union if union > 0 else 0.0
+
+
+def center(b):
+    return ((b[0] + b[2]) / 2, (b[1] + b[3]) / 2)
+
+
+def area(b):
+    return max(1.0, (b[2] - b[0]) * (b[3] - b[1]))
+
+
+def plausible(a, b, dt, p):
+    """Two boxes of one robot dt seconds apart: bounded speed and size change."""
+    (ax, ay), (bx, by) = center(a), center(b)
+    if ((ax - bx) ** 2 + (ay - by) ** 2) ** 0.5 > p["max_speed_px_s"] * dt + p["margin_px"]:
+        return False
+    ratio = area(a) / area(b)
+    return 1 / p["max_area_ratio"] <= ratio <= p["max_area_ratio"]
+
+
+def detect(model, image_path, crop, imgsz, conf, device):
+    x1, y1, x2, y2 = crop
+    image = cv2.imread(str(image_path))
+    r = model.predict(image[y1:y2, x1:x2], conf=conf, imgsz=imgsz, verbose=False, device=device)[0]
+    out = []
+    for b, c in zip(r.boxes.xyxy.tolist(), r.boxes.conf.tolist()):
+        box = [b[0] + x1, b[1] + y1, b[2] + x1, b[3] + y1]
+        alliance, share = bumper_alliance(crop_box(image, box))
+        out.append({"box": box, "confidence": float(c), "alliance": alliance, "share": share})
+    return out
+
+
+def color_ok(c, alliance, p):
+    """Drop boxes whose bumpers clearly show the other alliance's color."""
+    return not (alliance and c["alliance"] and c["alliance"] != alliance and c["share"] >= p["color_share"])
+
+
+def best_chain(start, end, gap_frames, candidates, fps, p):
+    """Highest-scoring path start -> (one box per frame, frames may be skipped) -> end.
+
+    start/end: (frame_index, box). candidates: {frame_index: [cand]}. Score is the sum of confidences
+    minus skip_penalty per skipped frame; a step may skip at most max_skip frames."""
+    nodes = [(start[0], start[1], 0.0, None)]
+    for f in gap_frames:
+        nodes += [(f, c["box"], c["confidence"], c) for c in candidates.get(f, [])]
+    nodes.append((end[0], end[1], 0.0, None))
+    best = [None] * len(nodes)
+    best[0] = (0.0, None)
+    for j in range(1, len(nodes)):
+        fj, bj, cj, _ = nodes[j]
+        for i in range(j):
+            fi, bi, _, _ = nodes[i]
+            if best[i] is None or not 0 < fj - fi <= p["max_skip"] + 1:
+                continue
+            if not plausible(bi, bj, (fj - fi) / fps, p):
+                continue
+            s = best[i][0] + cj - p["skip_penalty"] * (fj - fi - 1)
+            if best[j] is None or s > best[j][0]:
+                best[j] = (s, i)
+    if best[-1] is None:
+        return None
+    chain, k = [], best[-1][1]
+    while k:
+        chain.append(nodes[k])
+        k = best[k][1]
+    return list(reversed(chain)), best[-1][0]
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--match", type=Path, required=True)
+    ap.add_argument("--run", type=Path, required=True)
+    ap.add_argument("--predictions-name", default="predictions")
+    ap.add_argument("--out-name", default="predictions_bridged")
+    ap.add_argument("--weights", type=Path, help="defaults to the detector recorded in RUN/tracklets.json")
+    ap.add_argument("--min-conf", type=float, default=0.15)
+    ap.add_argument("--min-gap-s", type=float, default=0.3)
+    ap.add_argument("--max-gap-s", type=float, default=4.0)
+    ap.add_argument("--min-coverage", type=float, default=0.4, help="share of gap frames the chain must fill")
+    ap.add_argument("--device", default="mps")
+    a = ap.parse_args()
+    cfg = load_match(a.match)
+    p = {"max_speed_px_s": 900, "margin_px": 160, "max_area_ratio": 2.5, "max_skip": 3, "skip_penalty": 0.05,
+         "overlap_iou": 0.3, "color_share": 0.7}
+    alliance_of = {t: side for side in ("red", "blue") for t in cfg.get(side, [])}
+    src, dst = a.run / a.predictions_name, a.run / a.out_name
+    frames = {int(f.stem[2:]): json.loads(f.read_text()) for f in sorted(src.glob("f_*.json"))}
+    weights = a.weights or Path(json.loads((a.run / "tracklets.json").read_text())["weights"])
+    fps = cfg["fps"]
+
+    # Each team's visible sightings in frame order, and the gaps between them.
+    seen = defaultdict(list)
+    for f, d in frames.items():
+        for r in d["robots"]:
+            if r["team"] != "unknown" and r.get("visible", True):
+                seen[r["team"]].append((f, r["box"]))
+    gaps = []
+    for team, s in seen.items():
+        for (f0, b0), (f1, b1) in zip(s, s[1:]):
+            if a.min_gap_s <= (f1 - f0) / fps <= a.max_gap_s and f1 - f0 > 1:
+                gaps.append((team, (f0, b0), (f1, b1)))
+    print(f"{len(gaps)} gaps of {a.min_gap_s}-{a.max_gap_s} s across {len(seen)} teams", flush=True)
+
+    from ultralytics import YOLO
+    model = YOLO(str(weights))
+    raw = {}
+    need = sorted({f for _, (f0, _), (f1, _) in gaps for f in range(f0 + 1, f1)})
+    for k, f in enumerate(need):
+        boxes = detect(model, Path(cfg["frames"]) / frames[f]["frame"], cfg["crop"], 960, a.min_conf, a.device)
+        taken = [r["box"] for r in frames[f]["robots"]]
+        raw[f] = [c for c in boxes if all(iou(c["box"], t) < p["overlap_iou"] for t in taken)]
+        if k % 25 == 0:
+            print(f"detected {k + 1}/{len(need)} gap frames", flush=True)
+
+    proposals = []
+    for team, start, end in gaps:
+        gap_frames = list(range(start[0] + 1, end[0]))
+        allowed = {f: [c for c in raw.get(f, []) if color_ok(c, alliance_of.get(team), p)] for f in gap_frames}
+        found = best_chain(start, end, gap_frames, allowed, fps, p)
+        if not found or not found[0]:
+            continue
+        chain, s = found
+        coverage = len(chain) / len(gap_frames)
+        if coverage >= a.min_coverage:
+            proposals.append({"team": team, "start": start[0], "end": end[0], "score": s, "coverage": coverage,
+                              "boxes": [(f, c) for f, _, _, c in chain]})
+    # Strongest chains first; a raw box can belong to one team only.
+    proposals.sort(key=lambda q: -q["score"])
+    claimed, accepted = set(), []
+    for q in proposals:
+        keys = {(f, id(c)) for f, c in q["boxes"]}
+        if keys & claimed:
+            continue
+        claimed |= keys
+        accepted.append(q)
+
+    if dst.exists():
+        shutil.rmtree(dst)
+    shutil.copytree(src, dst)
+    added = 0
+    for q in accepted:
+        for f, c in q["boxes"]:
+            frames[f]["robots"].append({"team": q["team"], "box": [round(v, 1) for v in c["box"]], "visible": True,
+                                        "track": None, "margin": 0.0, "detector_confidence": round(c["confidence"], 4),
+                                        "bridged": True})
+            added += 1
+    for f, d in frames.items():
+        (dst / f"f_{f:04d}.json").write_text(json.dumps(d))
+    report = {"weights": str(weights), "params": p, "min_conf": a.min_conf, "gaps": len(gaps),
+              "proposed": len(proposals), "accepted": len(accepted), "boxes_added": added,
+              "bridges": [{"team": q["team"], "from_frame": q["start"], "to_frame": q["end"],
+                           "boxes": len(q["boxes"]), "coverage": round(q["coverage"], 2)} for q in accepted]}
+    (a.run / "gap_bridge.json").write_text(json.dumps(report, indent=2))
+    print(f"bridged {len(accepted)}/{len(gaps)} gaps, added {added} boxes -> {dst}", flush=True)
+
+
+if __name__ == "__main__":
+    main()

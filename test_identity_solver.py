@@ -121,6 +121,30 @@ class ScoreTests(unittest.TestCase):
         r = score(ref, pred)
         self.assertEqual((r["correct"], r["wrong"], r["unknown"], r["missing"]), (1, 1, 1, 1))
 
+class GapBridgeTests(unittest.TestCase):
+    P = {"max_speed_px_s": 900, "margin_px": 160, "max_area_ratio": 2.5, "max_skip": 3, "skip_penalty": 0.05,
+         "color_share": 0.7}
+
+    def test_chain_follows_robot_and_ignores_far_box(self):
+        from gap_bridge import best_chain
+        box = lambda x: [x, 500, x + 150, 620]
+        cands = {11: [{"box": box(120), "confidence": .4}, {"box": box(1500), "confidence": .9}],
+                 12: [{"box": box(220), "confidence": .3}],
+                 13: [{"box": box(330), "confidence": .5}]}
+        chain, _ = best_chain((10, box(0)), (14, box(440)), [11, 12, 13], cands, 5, self.P)
+        self.assertEqual([c[1][0] for c in chain], [120, 220, 330])
+
+    def test_no_chain_when_reentry_is_impossibly_far(self):
+        from gap_bridge import best_chain
+        box = lambda x: [x, 500, x + 150, 620]
+        self.assertIsNone(best_chain((10, box(0)), (11, box(1700)), [], {}, 5, self.P))
+
+    def test_other_alliance_color_rejected(self):
+        from gap_bridge import color_ok
+        self.assertFalse(color_ok({"alliance": "blue", "share": .9}, "red", self.P))
+        self.assertTrue(color_ok({"alliance": "blue", "share": .55}, "red", self.P))
+        self.assertTrue(color_ok({"alliance": None, "share": 0}, "red", self.P))
+
 
 if __name__ == "__main__":
     unittest.main()

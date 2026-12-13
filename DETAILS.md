@@ -661,6 +661,7 @@ Einstein clip, mentor-checked answer key (5.5–30 s, 123 frames, 719 visible bo
 | Method | Correct | Wrong | Unknown | No box | Name changes |
 |---|---:|---:|---:|---:|---:|
 | New, local_robot_v1 detector | 595 | 0 | 30 | 94 | 0 |
+| New + gap_bridge.py (trench passes) | 644 | 0 | 30 | 45 | 0 |
 | New, temporal_multicamera_v1 detector | 611 | 14 | 29 | 65 | 7 |
 
 Same 100 frames as the previous runs (581 visible boxes):
@@ -1138,6 +1139,27 @@ map now draws hubs and bumps at their manual sizes and positions (`FIELD_ELEMENT
 Still approximate: landmarks were picked by eye, the hub corners sit on the 6.5 in bump tops, and
 robots far from the camera or partly hidden have less exact box bottoms.
 
+**Trench passes (gap_bridge.py, 2026-12-12).** A robot under a TRENCH is partly covered by its roof,
+so the detector's confidence drops (0.4-0.8 instead of 0.9) and ByteTrack never confirms it. The map
+then drew a straight line from the last to the next sighting, usually across the BUMP. `gap_bridge.py`
+re-runs the detector at confidence 0.15 on every frame inside a team's 0.3-4 s gaps, drops boxes that
+overlap a robot already in the frame or whose bumpers clearly show the other alliance's color, and
+picks the best chain of boxes from the exit box to the re-entry box at physical speed (900 px/s plus
+160 px, at most 2.5x area change, up to 3 skipped frames, at least 40% of gap frames filled). A raw
+box can go to one team only. Output is `RUN/predictions_bridged/` (boxes marked `"bridged": true`) and
+`RUN/gap_bridge.json`; `identity_paths.py` uses it automatically when present.
+
+```bash
+.venv/bin/python -u gap_bridge.py --match configs/identity_einstein_f1.json --run runs/consistent_ids_einstein_v1 | tee logs/gap_bridge.log
+```
+
+Einstein, against `track/final` (719 boxes): before 595 correct / 0 wrong / 30 unknown / 94 missing /
+0 switches; after 644 / 0 / 30 / 45 / 0 (107 of 185 gaps bridged, 307 boxes). The one extra named box
+is 2046 at the left edge with a larger box than the answer key. Without the color check one chain
+jumped from 4414 onto 2046 (1 wrong). 2046's trip under the near blue trench at 9.8 s and 4065's at
+1.9 s now draw through the trench instead of over the bump. Robots behind a hub are still hidden from
+this camera, so which far lane they took stays a guess.
+
 **Guess hidden path: Off / On** (next to Smoothing) draws a best guess of where a robot drove while
 it was out of sight, between its last sighting and its reappearance. It is a cubic Hermite curve
 that leaves along the robot's heading over its last 0.6 s and arrives along its heading over its
@@ -1484,6 +1506,7 @@ Everything in a Lovat report is built from three inputs:
 |---|---|---|---|---|---|---|
 | answer key | Opus 5.5, effort medium | two images | 100% | 100% | $0.021 | about $18 |
 | consistent ids v1 (local_robot_v1) | Local tracklets + per-match appearance + global solver | `consistent_ids.py`; bumper OCR/color; no Claude needed | Clip: 595 correct, 0 wrong, 30 unknown, 94 no box; same 100 frames 82% vs previous best 65%; full-match hold-out 360/10/22 | Detector unchanged | $0 API | $0 API; 93% of full-match boxes named, all six teams |
+| consistent ids v1 + gap bridge | Fill 0.3-4 s gaps with low-confidence detections (speed, overlap and bumper-color checks) | `gap_bridge.py` | Clip: 644 correct, 0 wrong, 30 unknown, 45 no box, 0 switches | Detector unchanged | $0 API | $0 API; robots under trenches now on the map |
 | consistent ids v1 (temporal detector) | Same, temporal_multicamera_v1 boxes | Also NorCal QM3 | Clip: 611 correct, 14 wrong (overlapping-robot boxes); NorCal 17/20 correct, 0 wrong; hold-out 337/5/12 (Einstein), 58/2/2 (NorCal) | Detector unchanged | $0 API; optional keyframe test $0.1798 | $0 API; 94% of Einstein boxes named |
 | Hybrid shooting pilot | Claude soft-label initialization + local motion head; separate alliance fuel regressor | Human review/export/retraining; 8 weak action examples; numerical head 375 train / 194 separate-match OCR-target checks | Not an identity score; no verified shooting/attempt-count accuracy yet | Human-highlighted subjects; main-view pilot | $0 local inference; $0.1723 new Claude teaching total | No per-robot match-total claim; alliance numerical MAE 1.8267 against weak OCR targets only |
 | NorCal identity student v1 | Frozen ResNet18 + HSV, trained ridge identity head | 41 reviewed/enrollment source crops; detector fixed; experimental | QM3 later: 3/7 correct, 0 wrong, 4 unknown; QM13 transfer: 0/4 named | Same frozen detector boxes; not an independent detection score | $0 API inference; $0.7318 new V1 teaching/audit spend | Not measured; sparse identity check only |
