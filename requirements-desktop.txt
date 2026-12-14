@@ -1,0 +1,4 @@
+# Everything the Auto Scout desktop app needs to scout a match (used by the Mac installer).
+-r requirements-paths.txt
+-r requirements-app.txt
+torchvision

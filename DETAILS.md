@@ -611,6 +611,29 @@ A **New map** job is `consistent_ids.py local` → `consistent_ids.py solve` →
 Finished folders get an `app_run.json` recording the inputs. Maps whose `identity_note` comes from
 `consistent_ids.py`, or with `app_run.json`, are listed first; older experiment maps are folded away.
 
+### Mac release (2026-12-13)
+
+`release/build_mac_release.py VERSION` makes `dist/Auto-Scout-VERSION-mac.zip` (about 13 MB):
+
+- `Install Auto Scout.command`, `README.txt` (plain-language steps for non-coders) and `LICENSE.txt`.
+- `payload/`: every git-tracked file, both detector weights (`runs/*/weights/best.pt`, not in git),
+  `bin/read_team_numbers` and `bin/read_overlay_tokens` compiled for arm64 macOS 13+, and an
+  `Auto Scout.app` template (compiled launcher and icon).
+
+The installer needs only Python 3.11+ (it opens python.org if none is found; it skips `/usr/bin/python3`
+when Xcode tools are missing, because that stub pops up an Xcode install). It copies the payload to
+`~/Auto Scout` with rsync (so updates keep `matches/`, `runs/` and `.venv`), creates `.venv`, installs
+`requirements-desktop.txt` (logged to `logs/install.log`), copies the app to /Applications (or
+~/Applications), points its `AutoScoutRepo` key at `~/Auto Scout`, signs it ad hoc and opens it. The
+home folder needs no privacy prompt, unlike Documents. For testing, `AUTO_SCOUT_HOME`, `AUTO_SCOUT_APPS`,
+`AUTO_SCOUT_NO_PAUSE` and `AUTO_SCOUT_NO_OPEN` override the folders and skip the pause and launch.
+
+`swift_tools.swift_tool(name)` runs the compiled Vision helper from `bin/`. It compiles with `swiftc`
+only when the binary is missing or older than its `.swift` source and `swiftc` exists, so friends do not
+need Xcode. Bumper OCR in `consistent_ids.py` now uses it too (it used to run `swift` as an interpreter).
+Intel Macs are not supported (no current PyTorch builds). Windows and Linux can open maps but cannot read
+bumpers or the scoreboard yet.
+
 ### Scout a match (2026-12-13)
 
 Any REBUILT match video, end to end, local and free:

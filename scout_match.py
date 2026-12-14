@@ -50,15 +50,9 @@ def ffprobe_duration(video):
 
 
 def overlay_reader():
-    """Compiled Apple Vision overlay reader (built once into bin/)."""
-    exe = ROOT / "bin" / "read_overlay_tokens"
-    src = ROOT / "read_overlay_tokens.swift"
-    if not exe.exists() or exe.stat().st_mtime < src.stat().st_mtime:
-        if sys.platform != "darwin":
-            raise SystemExit("Reading the overlay uses Apple Vision and needs macOS for now.")
-        exe.parent.mkdir(exist_ok=True)
-        subprocess.run(["swiftc", "-O", "-o", str(exe), str(src)], check=True)
-    return exe
+    """Compiled Apple Vision overlay reader (bin/read_overlay_tokens)."""
+    from swift_tools import swift_tool
+    return swift_tool("read_overlay_tokens")
 
 
 # ------------------------------------------------------------------ overlay parsing

@@ -4,7 +4,21 @@ Scout a REBUILT match from the webcast video, with AI, and produce one report pe
 
 This repo is built to be worked on with an AI coding assistant (Claude Code). You do not need to learn every script first. Open the folder in Claude Code, and ask it to do things. The technical details are in [DETAILS.md](DETAILS.md). Claude reads it too.
 
-## Get started
+## Install the app (no coding)
+
+Want to just use it? On a Mac with Apple Silicon (M1 or newer):
+
+1. Download **Auto-Scout-…-mac.zip** from the [latest release](https://github.com/HighlanderRobotics/auto-scout/releases/latest) and unzip it.
+2. Right-click **Install Auto Scout.command** › **Open** › **Open**. (If macOS blocks it: System
+   Settings › Privacy & Security › **Open Anyway**.) If Python is missing, it opens python.org; install
+   Python 3.11 or newer and run the installer again.
+3. Wait for "Done" (5-15 minutes the first time, longer on slow internet). **Auto Scout** opens, and stays in Applications.
+
+Then click **Scout a match**, paste a YouTube link, check the teams, click 7 field landmarks, and press
+**Start scouting**. Matches and reports are saved in the **Auto Scout** folder in your home folder.
+No API key or account is needed. To update, run the installer from a newer release; your matches stay.
+
+## Get started (developers)
 
 1. Open this folder in Claude Code (desktop app, or `claude` in a terminal).
 2. Copy `.env.example` to `.env`, and put the team's Claude API key in it. Ask a mentor for the key. **Never commit `.env`.**
@@ -19,7 +33,9 @@ This repo is built to be worked on with an AI coding assistant (Claude Code). Yo
 bash app/build_macos.sh
 ```
 
-That builds `dist/Auto Scout.app`; open it or drag it into Applications or the Dock. You can also run
+That builds `dist/Auto Scout.app` from this checkout; open it or drag it into Applications or the Dock.
+To make the installer zip for other people, run `.venv/bin/python release/build_mac_release.py 0.3.0`
+(see [DETAILS.md](DETAILS.md#mac-release-2026-12-13)). You can also run
 `.venv/bin/python app/main.py`. In the app:
 
 - **Scout a match**: paste a YouTube link (or choose a video file). The app downloads it, reads the
@@ -319,9 +335,9 @@ Every project needs a way to measure it. Make more hand-checked answer keys, and
 - Make a branch for your work, and open a pull request.
 - Check what the AI made. Watch the videos, and look at the numbers. You are the scout. The AI is the tool.
 
-## Downloadable path-animation release
+## Downloadable path-animation release (old)
 
-The GitHub preview release bundles the local model and a first-run Python launcher.
+Releases v0.1.0 and v0.2.0 were a command-line preview, replaced by the app installer above.
 See `release/README.txt`. Python 3.11+ and internet for initial dependency setup are
 required; no Claude key is needed. Other cameras still require calibration.
 
