@@ -142,9 +142,8 @@ def stage_evidence(cfg, out, tracks):
             cv2.imwrite(str(crops_dir / name), cv2.resize(crop, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC))
             manifest[name] = (fi, ri)
     log(f"evidence: reading {len(manifest)} crops with local Vision OCR (no API)")
-    cache = (ROOT / ".venv/swift-module-cache").resolve(); cache.mkdir(parents=True, exist_ok=True)
-    result = subprocess.run(["swift", "-module-cache-path", str(cache), str(ROOT / "read_team_numbers.swift"),
-                             str(crops_dir.resolve())], capture_output=True, text=True)
+    from swift_tools import swift_tool
+    result = subprocess.run([str(swift_tool("read_team_numbers")), str(crops_dir.resolve())], capture_output=True, text=True)
     if result.returncode:
         raise RuntimeError("local OCR failed: " + result.stderr[-1500:])
     for row in json.loads(result.stdout):
