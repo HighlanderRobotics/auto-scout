@@ -22,6 +22,9 @@ PALETTE = {"blue": [(70, 150, 255), (0, 215, 215), (175, 120, 255)],
            "red": [(255, 70, 70), (255, 170, 30), (255, 110, 200)]}
 
 
+AUTO_S = 20.0  # autonomous period length; the viewer's "Show" dropdown can limit playback to it
+
+
 def robot_center(box, matrix, offset_pct):
     """Project the box's bottom center (the near bumper's floor edge), then move half a robot away from the camera."""
     field = field_position(box, matrix)
@@ -65,8 +68,9 @@ def build(cfg, predictions, calibration_path, start, duration, source, center_of
                        "source_ids": sorted({p["source_id"] for p in pts}),
                        "points": fill_short_gaps(pts, cfg["fps"])})
     return {
-        "title": f"Autonomous robot paths with consistent team names ({cfg.get('name', 'match')})",
-        "duration": duration, "fps": cfg["fps"], "auto_start_s": start, "source": str(source),
+        "title": (f"Autonomous robot paths with consistent team names ({cfg.get('name', 'match')})" if duration <= AUTO_S + 1
+                  else f"Robot paths with consistent team names ({cfg.get('name', 'match')})"),
+        "duration": duration, "auto_duration": min(AUTO_S, duration), "fps": cfg["fps"], "auto_start_s": start, "source": str(source),
         "calibration": calibration, "max_gap_s": 0.6, "tracks": tracks, "frames": frames,
         "identity_mode": "team", "roster": cfg["teams"],
         "identity_note": "Names from consistent_ids.py (per-match appearance, bumper reads and color, one team per robot). "
@@ -86,7 +90,7 @@ def main():
     p.add_argument("--calibration", type=Path, required=True)
     p.add_argument("--video", type=Path, required=True, help="original full-frame source video")
     p.add_argument("--start", type=float, required=True, help="video seconds where the window (autonomous) starts")
-    p.add_argument("--duration", type=float, default=20)
+    p.add_argument("--duration", type=float, default=20, help="seconds to map; 163 covers auto, the pause and teleop")
     p.add_argument("--predictions-name", default=None,
                    help="predictions folder inside --run; default predictions_bridged (gap_bridge.py) if present, else predictions")
     p.add_argument("--center-offset-in", type=float, default=15.0,

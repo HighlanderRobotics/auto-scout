@@ -7,7 +7,7 @@
 <main>
 <h1>Autonomous paths</h1><div class="muted">Local robot detector + ByteTrack · 20-second autonomous window by default</div>
 <p id="notice"></p>
-<section class="controls"><label>View <select id="view"><option value="both" selected>Video + paths</option><option value="video">Boxes only</option></select></label><button id="play">Play</button><button id="restart">Restart</button><input id="seek" type="range" min="0" value="0" step="0.01" aria-label="Autonomous time"><span id="clock"></span><label>Speed <select id="speed"><option>.5</option><option selected>1</option><option>2</option></select>×</label><label>Trail <select id="trail"><option value="999" selected>Full auto</option><option value="5">5 seconds</option><option value="1">1 second</option></select></label></section>
+<section class="controls"><label>View <select id="view"><option value="both" selected>Video + paths</option><option value="video">Boxes only</option></select></label><button id="play">Play</button><button id="restart">Restart</button><input id="seek" type="range" min="0" value="0" step="0.01" aria-label="Autonomous time"><span id="clock"></span><label>Speed <select id="speed"><option>.5</option><option selected>1</option><option>2</option></select>×</label><label>Trail <select id="trail"><option value="999" selected>Whole time</option><option value="5">5 seconds</option><option value="1">1 second</option></select></label></section>
 <section class="controls"><label>Smoothing <select id="smoothing"><option value="0" selected>Off (original)</option><option value="0.25">Light</option><option value="0.5">Strong</option></select></label><small class="muted">Reduces visual jitter within observed path segments. Raw coordinates and exported videos stay unchanged.</small></section>
 <div class="panes" id="panes"><section id="field-pane"><h2>2D field pane</h2><canvas id="field" width="1000" height="560"></canvas><small class="muted">Hubs/baskets and ramps are schematic. No fuel is drawn. Field percentages, not meters. Trails break across lost observations or implausible jumps.</small></section><section><h2>Video evidence</h2><video id="video" src="tracking.mp4" preload="metadata" playsinline></video><small class="muted">Track numbers match the field pane. Detections are model estimates.</small></section></div>
 <section><h2>Show tracks</h2><div id="legend"></div><p id="stats" class="muted"></p></section>
@@ -147,5 +147,31 @@ if(data.team_video){
  };
  document.getElementById('guess').onchange=()=>draw();
  draw();
+})();
+</script>
+<script>
+// "Show" dropdown: when the map covers more than auto, play just auto (first 20 s) or the full match.
+(()=>{
+ const full=data.duration,auto=Math.min(data.auto_duration||full,full);
+ if(full<=auto+1)return;
+ const label=document.createElement('label');
+ label.innerHTML='Show <select id="phase"><option value="auto">Auto (0-'+auto.toFixed(0)+' s)</option><option value="full">Full match (0-'+full.toFixed(0)+' s)</option></select>';
+ document.getElementById('view').closest('label').after(label);
+ const phase=document.getElementById('phase');
+ const baseDraw=()=>draw();
+ function apply(){
+  const isFull=phase.value==='full';data.duration=isFull?full:auto;seek.max=data.duration;
+  if(current>data.duration){current=data.duration;video.currentTime=current}
+  if(location.hash!==(isFull?'#full':''))history.replaceState(null,'',isFull?'#full':location.pathname+location.search);
+  baseDraw();
+ }
+ const clockText=()=>{const t=current;clock.textContent=t.toFixed(1)+' / '+data.duration.toFixed(1)+'s · '+(t<=auto?'auto':t<auto+3?'pause':'teleop')};
+ const drawNow=draw;draw=function(){drawNow.apply(this,arguments);clockText()};
+ const h1=document.querySelector('h1');h1.textContent=h1.textContent.replace('autonomous','robot');
+ h1.nextElementSibling.textContent=h1.nextElementSibling.textContent.replace('20-second autonomous window by default','auto and full match');
+ document.title=document.title.replace('Autonomous','Robot');
+ phase.onchange=()=>{const trail=document.getElementById('trail');if(phase.value==='full'&&trail.value==='999')trail.value='5';apply()};
+ if(location.hash==='#full'){phase.value='full';document.getElementById('trail').value='5'}
+ apply();
 })();
 </script></html>

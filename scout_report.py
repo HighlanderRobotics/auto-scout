@@ -234,7 +234,7 @@ def render_html(report, out, map_link=None):
     score = (f"<div class='score'><b class='b'>{s['blue_final']}</b><span>final</span><b class='r'>{s['red_final']}</b>"
              f"<small>after auto {s['blue_after_auto']} – {s['red_after_auto']}</small></div>") if s["blue_final"] is not None else ""
     data = json.dumps({r["team"]: {"color": r["_color"], "path": r["path"]} for r in report["robots"]})
-    link = f'<a class="btn" href="{html.escape(map_link)}">Open auto path map ›</a>' if map_link else ""
+    link = f'<a class="btn" href="{html.escape(map_link)}">Open path map ›</a>' if map_link else ""
     page = f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Scouting report · {html.escape(report['title'])}</title>
 <style>
 body{{margin:0;background:#0b1220;color:#e2e8f0;font:14px -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}}
