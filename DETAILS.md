@@ -660,6 +660,13 @@ Any REBUILT match video, end to end, local and free:
    `consistent_ids.py local/solve` → `gap_bridge.py` → `identity_paths.py` (auto window) →
    `scout_report.py`.
 
+The scout's map step runs `identity_paths.py --duration 163`, so the map covers the whole match
+(`paths.json` stores `auto_duration` 20). The viewer then shows a **Show** dropdown, Auto or Full
+match (`#full` in the URL opens it in full-match mode). Full match switches the trail to 5 s and the
+clock says auto, pause or teleop. Maps of 20 s or less (New map) show no dropdown. `paths.gif` and
+`paths_preview.png` still show auto only. NorCal QM3: the full-match map took 117 s (the 20 s one took
+13 s), mostly drawing team boxes on 815 frames, and `team_boxes.mp4` is 20 MB.
+
 `scout_report.py` projects every named box for the whole match and reports per robot:
 
 - **Auto (0-20 s):** start position in Lovat terms, whether it left the alliance zone (past its hub's

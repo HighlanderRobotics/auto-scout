@@ -193,13 +193,14 @@ def render_animation(data, out):
             pane=field_frame(data["tracks"],index/data["fps"],data["duration"],
                              data["calibration"].get("approximate",False),data["max_gap_s"],data["field_elements"])
             writer.send(np.asarray(pane))
-            if index%max(1,data["fps"]//5)==0:
+            if index%max(1,data["fps"]//5)==0 and index/data["fps"]<data.get("auto_duration",data["duration"]):  # GIF: auto only
                 gif.append(pane.resize((768,432)).convert("P",palette=Image.Palette.ADAPTIVE,colors=128))
     finally:
         writer.close()
     if gif:
-        gif[0].save(out/"paths.gif",save_all=True,append_images=gif[1:],duration=round(data["duration"]*1000/len(gif)),loop=0,optimize=False)
-    field_frame(data["tracks"],data["duration"],data["duration"],data["calibration"].get("approximate",False),
+        gif[0].save(out/"paths.gif",save_all=True,append_images=gif[1:],duration=round(data.get("auto_duration",data["duration"])*1000/len(gif)),loop=0,optimize=False)
+    end=data.get("auto_duration",data["duration"])  # preview picture: the auto paths
+    field_frame(data["tracks"],end,end,data["calibration"].get("approximate",False),
                 data["max_gap_s"],data["field_elements"]).save(out/"paths_preview.png")
 
 

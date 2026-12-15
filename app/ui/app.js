@@ -209,12 +209,12 @@ function renderScouts() {
     el.innerHTML = `<h3>${esc(m.title || m.name)}</h3><div class="sub" style="color:var(--muted);font-size:12px">${esc(m.name)} · ${ago(m.modified)}</div>
       <div class="teams-line"><span class="b">${(m.blue || []).map(esc).join(' · ')}</span> &nbsp;vs&nbsp; <span class="r">${(m.red || []).map(esc).join(' · ')}</span></div>
       <span class="pill ${job ? 'running' : m.status === 'done' ? 'done' : 'queued'}">${job ? 'working…' : esc(statusWords[m.status] || m.status)}</span>
-      <div class="row-actions">${m.report ? '<button class="primary" data-a="report">Open report</button>' : ''}${m.map ? '<button class="ghost" data-a="map">Auto map</button>' : ''}
+      <div class="row-actions">${m.report ? '<button class="primary" data-a="report">Open report</button>' : ''}${m.map ? '<button class="ghost" data-a="map">Path map</button>' : ''}
       ${!m.report && !job ? '<button class="ghost" data-a="setup">Continue setup</button>' : ''}${job ? '<button class="ghost" data-a="job">Progress</button>' : ''}</div>`;
     el.onclick = e => {
       const a = e.target.closest('[data-a]')?.dataset.a || (m.report ? 'report' : job ? 'job' : 'setup');
       if (a === 'report') openPage(m.title || m.name, `/runs/${encodeURIComponent(m.report)}/report.html`);
-      else if (a === 'map') openPage(`${m.title || m.name} · auto map`, `/runs/${encodeURIComponent(m.map)}/animation.html`, m.map);
+      else if (a === 'map') openPage(`${m.title || m.name} · path map`, `/runs/${encodeURIComponent(m.map)}/animation.html`, m.map);
       else if (a === 'job') { selectedJob = job.id; show('jobs'); }
       else openMatch(m.name);
     };

@@ -407,14 +407,14 @@ def plan_scout(name, body):
     steps = [("Track robots and read bumpers", [py, "-u", "consistent_ids.py", "local", "--match", m, "--out", rel_new(ids)] + steps_flag),
              ("Name every robot", [py, "-u", "consistent_ids.py", "solve", "--match", m, "--out", rel_new(ids)]),
              ("Fill trench passes and short gaps", [py, "-u", "gap_bridge.py", "--match", m, "--run", rel_new(ids)]),
-             ("Draw the auto path map", [py, "-u", "identity_paths.py", "--match", m, "--run", rel_new(ids), "--calibration", cal,
-                                         "--video", meta["video"], "--start", f"{meta['auto_start']:g}", "--duration", "20",
+             ("Draw the path map (auto and full match)", [py, "-u", "identity_paths.py", "--match", m, "--run", rel_new(ids), "--calibration", cal,
+                                         "--video", meta["video"], "--start", f"{meta['auto_start']:g}", "--duration", f"{scout_match.MATCH_S:g}",
                                          "--out", rel_new(mp)]),
              ("Write the scouting report", [py, "-u", "scout_report.py", "--match", m, "--run", rel_new(ids), "--calibration", cal,
                                             "--timeline", rel(d / "timeline.json"), "--map-link", f"../{mp.name}/animation.html",
                                             "--out", rel_new(rep)])]
     return Job(name, steps, {"kind": "scout", "scout": name, "match": m, "video": meta["video"], "start": meta["auto_start"],
-                             "duration": 20, "ids_run": ids.name, "map": mp.name, "report": rep.name})
+                             "duration": scout_match.MATCH_S, "ids_run": ids.name, "map": mp.name, "report": rep.name})
 
 
 def list_reports():
