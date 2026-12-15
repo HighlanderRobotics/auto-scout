@@ -6,8 +6,6 @@ import json
 import math
 from pathlib import Path
 import shutil
-import subprocess
-import sys
 import threading
 
 import cv2
@@ -166,7 +164,7 @@ def main():
     p.add_argument('--red-teams', help='Comma-separated red-alliance roster; enables local bumper-color evidence')
     p.add_argument('--blue-teams', help='Comma-separated blue-alliance roster; enables local bumper-color evidence')
     p.add_argument('--out', type=Path, required=True)
-    p.add_argument('--evidence', type=Path, help='Reuse an existing OCR evidence.json without invoking Vision')
+    p.add_argument('--evidence', type=Path, help='Reuse an existing OCR evidence.json without running OCR')
     a = p.parse_args()
     teams = set(a.teams.split(','))
     if not teams or any(not t.isdigit() or not 1 <= len(t) <= 5 for t in teams):
@@ -181,8 +179,6 @@ def main():
         alliance_by_team = {team: 'red' for team in red} | {team: 'blue' for team in blue}
     if a.out.exists():
         p.error('Choose a new output folder')
-    if not a.evidence and sys.platform != 'darwin':
-        p.error('Local OCR currently requires macOS; use --evidence for saved evidence on other platforms')
     data = json.loads(a.paths.read_text())
     a.out.mkdir(parents=True)
     stop = threading.Event()
@@ -216,11 +212,8 @@ def main():
             finally:
                 cap.release()
             print(f'Reading {len(manifest)} robot crops locally; no API calls',flush=True)
-            cache=Path('.venv/swift-module-cache').resolve();cache.mkdir(parents=True,exist_ok=True)
-            result=subprocess.run(['swift','-module-cache-path',str(cache),str(Path(__file__).with_name('read_team_numbers.swift')),str(crops.resolve())],capture_output=True,text=True)
-            if result.returncode:
-                raise RuntimeError('Local Vision OCR failed: '+result.stderr[-2000:])
-            evidence=[dict(row,**manifest[row['file']]) for row in json.loads(result.stdout)]
+            from local_ocr import read_bumpers
+            evidence=[dict(row, **manifest[row['file']]) for row in read_bumpers(crops, teams)]
             for name, row in manifest.items():
                 image = cv2.imread(str(crops/name))
                 hsv = cv2.cvtColor(image[image.shape[0]//2:], cv2.COLOR_BGR2HSV)

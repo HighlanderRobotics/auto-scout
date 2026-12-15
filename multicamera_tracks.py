@@ -9,7 +9,6 @@ import hashlib
 import html
 import json
 import os
-import subprocess
 import threading
 from collections import defaultdict
 from pathlib import Path
@@ -164,10 +163,11 @@ def main():
             frames.append(dict(video_s=t,cameras=cameras))
             if i%5==0:print(f'Tracked {i+1}/{round(args.duration*args.fps)} synchronized frames',flush=True)
         atomic_json(args.out/'crop_manifest.json',manifest)
-        with (args.out/'ocr_raw.json').open('w') as output:
-            subprocess.run(['swift','read_team_numbers.swift',str(crops)],stdout=output,check=True)
+        from local_ocr import read_bumpers
+        raw = read_bumpers(crops, source['teams'])
+        atomic_json(args.out/'ocr_raw.json', raw)
         evidence=[]
-        for r in json.loads((args.out/'ocr_raw.json').read_text()):
+        for r in raw:
             if str(r['team']) in source['teams'] and r['confidence']>=.8:
                 evidence.append(dict(manifest[r['file']],team=str(r['team']),confidence=r['confidence'],file=r['file'],method='local_exact_bumper_ocr'))
         identities,audit=resolve_identities(frames,evidence,source['teams'])

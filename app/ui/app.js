@@ -123,8 +123,8 @@ function updateForm() {
     : 'Tracks every robot, reads bumpers, learns each robot’s look for this match and solves the names.';
   const steps = reuse ? ($('#fBridge').checked ? 'draw the map, filling gaps if that run has not been bridged' : 'draw the map')
     : `track robots → name robots${$('#fBridge').checked ? ' → fill trench passes' : ''} → draw the map`;
-  $('#estimate').innerHTML = `<b>Steps:</b> ${steps}. Time: about ${reuse ? '1–3' : '12–20'} minutes on this Mac. Cost: $0, no Claude API calls.` +
-    (state.platform !== 'Darwin' && !reuse ? '<br><span class="warn">Bumper number reading uses Apple Vision and only works on macOS for now.</span>' : '');
+  $('#estimate').innerHTML = `<b>Steps:</b> ${steps}. Time: about ${reuse ? '1–3' : '12–20'} minutes on a Mac. Cost: $0, no Claude API calls.` +
+    (state.platform !== 'Darwin' && !reuse ? '<br><span class="warn">Local text recognition requires the portable OCR dependencies in requirements-ocr.txt.</span>' : '');
 }
 ['#fMatch', '#fReuse', '#fBridge', '#fName'].forEach(id => $(id).addEventListener('input', updateForm));
 $('#newForm').onsubmit = async e => {

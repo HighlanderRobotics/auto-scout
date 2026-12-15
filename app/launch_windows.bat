@@ -1,6 +1,6 @@
 @echo off
 rem Start Auto Scout on Windows. Needs the project venv: python -m venv .venv
-rem   .venv\Scripts\pip install -r requirements.txt -r requirements-app.txt
+rem   .venv\Scripts\pip install -r requirements-desktop.txt
 rem pywebview uses Microsoft Edge WebView2 (built into Windows 10/11).
 cd /d "%~dp0.."
 if not exist ".venv\Scripts\pythonw.exe" (

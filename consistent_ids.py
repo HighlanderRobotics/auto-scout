@@ -1,7 +1,7 @@
 """Consistent team identity: local tracklets + sparse Claude keyframe naming + global assignment.
 
 Stages (each writes into one run folder; reruns reuse finished stages):
-  local  - detector + ByteTrack -> tracklets.json; Apple Vision bumper OCR + bumper color ->
+  local  - detector + ByteTrack -> tracklets.json; batched bumper OCR + bumper color ->
            evidence.json; per-match appearance embedding (identity_metric.py). All free.
   label  - optional: Claude names numbered boxes on sparse keyframes -> keyframes_*/ (PAID, capped)
   solve  - identity_solver.py: cut tracklets where they jump robots and name every piece at once
@@ -118,11 +118,11 @@ def bumper_alliance(crop):
 
 
 def stage_evidence(cfg, out, tracks):
-    """Local bumper OCR (Apple Vision) and bumper color for every detection. No API calls."""
+    """Local bumper OCR and bumper color for every detection. No API calls."""
     target = out / "evidence.json"
     if target.exists():
         return json.loads(target.read_text())
-    import subprocess
+    import local_ocr
     crops_dir = out / "ocr_crops"
     crops_dir.mkdir(exist_ok=True)
     by_name = {p.name: p for _, p in frame_files(cfg)}
@@ -139,14 +139,12 @@ def stage_evidence(cfg, out, tracks):
             rows.append({"fi": fi, "ri": ri, "kind": "color", "alliance": alliance, "share": share})
             name = f"d{fi:05d}_{ri:02d}.jpg"
             scale = min(4, 1000 / max(crop.shape[:2]))
-            cv2.imwrite(str(crops_dir / name), cv2.resize(crop, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC))
+            enlarged = cv2.resize(crop, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+            if not cv2.imwrite(str(crops_dir / name), enlarged):
+                raise OSError(f"Could not save robot crop {name}")
             manifest[name] = (fi, ri)
-    log(f"evidence: reading {len(manifest)} crops with local Vision OCR (no API)")
-    from swift_tools import swift_tool
-    result = subprocess.run([str(swift_tool("read_team_numbers")), str(crops_dir.resolve())], capture_output=True, text=True)
-    if result.returncode:
-        raise RuntimeError("local OCR failed: " + result.stderr[-1500:])
-    for row in json.loads(result.stdout):
+    log(f"evidence: reading {len(manifest)} crops with local {local_ocr.backend()} OCR (no API)")
+    for row in local_ocr.read_bumpers(crops_dir, cfg["teams"]):
         fi, ri = manifest[row["file"]]
         rows.append({"fi": fi, "ri": ri, "kind": "ocr", "text": row["team"], "confidence": round(row["confidence"], 3)})
     target.write_text(json.dumps(rows))
