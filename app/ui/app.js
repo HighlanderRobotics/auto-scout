@@ -355,7 +355,7 @@ $('#mStart').onclick = async () => {
   const blue = [...document.querySelectorAll('.team[data-side=blue]')].map(e => e.value.trim());
   const red = [...document.querySelectorAll('.team[data-side=red]')].map(e => e.value.trim());
   try {
-    const job = await api(`/api/scout/${encodeURIComponent(cal.name)}/start`, {blue, red, naming: $('#mNaming').value, lovat: $('#mLovat').checked});
+    const job = await api(`/api/scout/${encodeURIComponent(cal.name)}/start`, {blue, red, naming: $('#mNaming').value});
     selectedJob = job.id; await refresh(); show('jobs');
   } catch (e) { $('#mError').textContent = e.message; }
 };
@@ -415,7 +415,7 @@ $('#eventStart').onclick = async () => {
   $('#eventStart').disabled = true;
   try {
     const batch = await api('/api/event/start', {...preview.body, digest: preview.digest,
-      compact: $('#eventCompact').checked, lovat: $('#eventLovat').checked, selected: selectedMatches(),
+      compact: $('#eventCompact').checked, selected: selectedMatches(),
       calibration: $('#eventCal').value, naming: $('#eventNaming').value});
     resetPreview();
     selectedJob = batch.first;

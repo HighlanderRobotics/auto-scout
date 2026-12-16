@@ -17,7 +17,12 @@ TEMPLATE = TOOLS / "scoreboard-2026-casnf.json"
 
 
 def extract(video, teams, title):
-    metadata = dict(template=json.loads(TEMPLATE.read_text()), expectedTeams=list(map(int, teams)),
+    template = json.loads(TEMPLATE.read_text())
+    # The 2026 California regional feed has blue on the left, red on the right.
+    if template.get("version") == "first-2026-casnf-v1":
+        template.update(bluePoints=[780/1920, 68/1080, 130/1920, 60/1080],
+                        redPoints=[1010/1920, 68/1080, 130/1920, 60/1080])
+    metadata = dict(template=template, expectedTeams=list(map(int, teams)),
                     expectedMatchLabel=title)
     token = secrets.token_hex(32)
     with socket.socket() as probe:

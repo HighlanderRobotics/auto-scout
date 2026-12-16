@@ -810,8 +810,8 @@ Actual disk use varies by footage. This was not a full event run.
 
 ### Lovat fuel OCR and score comparisons
 
-Enable Lovat fuel OCR in single-match or tournament setup. This optional
-integration needs a local Lovat worker checkout with the Rust service (tested
+Single-match and tournament scouting automatically run Lovat OCR before tracking.
+The integration needs a local Lovat worker checkout with the Rust service (tested
 at 311cd406), Rust, pkg-config, FFmpeg development libraries, ffmpeg, ffprobe
 and Tesseract with English data. From the worker directory run
 `cargo build --release --locked --manifest-path ocr-service/Cargo.toml`.
@@ -826,15 +826,36 @@ mismatched layout or missing channels fails that job and preserves the input.
 The output is raw alliance counter data in `lovat.json`. It does not perform
 Lovat's downstream fusion, upload to Lovat or estimate individual robot fuel.
 
-The report distinguishes the last paired overlay score (legacy JSON key
-`score.*_final`) from the last fuel counter sample. Tournament exports also
-supply TBA final points and `hubScore.totalCount` when present. Blank fields
-remain unknown. TBA values only enter reporting. Scores can update after the
-video clock stops. Across QM7–12 at Glendale, total OCR had 6.25 points mean
-absolute error and fuel OCR had 5.42 fuel mean absolute error (12 alliances).
-QM11 ran the native reader locally. Existing Lovat exports supplied the other
-five matches. QM11 had 160 red and 151 blue counter samples. Red ended at
-210 versus 215 officially, blue at 182 versus 182.
+The 2026 California template adds two score crops. The reader records both
+alliances’ total points and fuel counts. The app also retains the independent
+overlay readings. Each report includes raw observations in `lovat.json` and
+a `scoreboard.csv` row per elapsed game second. Missing readings stay empty.
+Times refer to displayed game clocks, with a three-second pause after auto.
+The last paired overlay score uses the legacy `score.*_final` field. Video
+values may freeze at zero. Official results are separate and never fill OCR gaps.
+
+The app expects TBA breakdowns from the tournament schedule or an exact video
+and roster match in a single-match offline event cache. No Lovat scouting
+reports, role estimates or individual point allocations enter this calculation.
+For a given alliance, subtract counted fuel from displayed points. Prefer
+simultaneous native readings and use overlay totals where native scores are
+missing or disagree by 100 or more. The raw CSV retains both sources.
+Candidate non-fuel levels are multiples of five from zero through 200, supported
+by three paired seconds within five seconds. Ignore the held final clock for
+timing. Reversals remain visible as corrections. Only assign likely foul
+credits when the changes agree with the official foul budget, there are no
+official adjustments, and the observation gap is at most five seconds.
+Tower windows (through second 26 and from second 133) are ambiguous when
+TBA records a climb in that phase. A matching isolated change is a possible
+climb. Missing late awards remain untimed. A timestamp indicates when points
+appeared on screen. Neither the infraction time nor the offending robot is known.
+
+Glendale QM7–12 replay used saved raw OCR for QM7–11 and a new native run for
+QM12. QM8 red gained five at 1:51, QM9 blue gained five at 1:32 and five at
+0:10, and QM12 red gained fifteen at 0:22. The temporary five-point increase
+for QM8 blue reversed at 0:22. QM7 blue's ten endgame tower points were absent
+from the frozen display. This checks consistency against TBA totals, which
+also constrain classification. It does not independently validate timestamps.
 
 ### Possible defense
 

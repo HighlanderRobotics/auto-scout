@@ -21,9 +21,11 @@ class TournamentTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name).resolve()
+        import lovat_ocr
         self.camera = "configs/camera.json"
         (root / "configs").mkdir()
         (root / self.camera).write_text('{"image_points": []}')
+        self.enterContext(patch.multiple(lovat_ocr, BINARY=root / self.camera, TEMPLATE=root / self.camera))
         queue = B.JobQueue.__new__(B.JobQueue)
         queue.paused = set()
         queue.cv, queue.jobs, queue.order = threading.Condition(), {}, []
@@ -92,8 +94,9 @@ class TournamentTests(unittest.TestCase):
     def test_full_scout_pipeline_uses_tba_and_frozen(self):
         job, steps = self.prepare([])
         commands = [s["cmd"] for s in steps]
-        self.assertEqual(len(commands), 5)
-        self.assertIn("frozen", commands[0])
+        self.assertEqual(len(commands), 6)
+        self.assertIn("lovat_ocr.py", commands[0])
+        self.assertIn("frozen", commands[1])
         self.assertIn("scout_report.py", commands[-1])
         self.assertEqual(job.meta["event"], "2026cagle")
         self.assertEqual(B.read_json(B.match_dir(job.name) / "match_config.json")["blue"], list("123"))
@@ -145,6 +148,8 @@ class TournamentTests(unittest.TestCase):
         (mp / "paths.json").write_text('{"tracks":[{"id":"1"}]}')
         (mp / "animation.html").write_text("map")
         (rep / "report.html").write_text("report")
+        (rep / "lovat.json").write_text('{"channels":{"red":[1],"blue":[1]}}')
+        (rep / "scoreboard.csv").touch()
         (rep / "report.json").write_text(json.dumps(dict(
             robots=[dict(team=t, path=[[23, 1, 1]]) for t in "123456"])))
         B.clean_tournament(job)
@@ -158,7 +163,7 @@ class TournamentTests(unittest.TestCase):
         import lovat_ocr
         file = B.ROOT / self.camera
         with patch.multiple(lovat_ocr, BINARY=file, TEMPLATE=file):
-            self.body["lovat"] = True
+            self.body["lovat"] = False  # Legacy clients cannot disable full OCR.
             job, steps = self.prepare([])
             cmd = next(steps)["cmd"]
             self.assertIn("lovat_ocr.py", cmd)

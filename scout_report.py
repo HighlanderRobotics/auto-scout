@@ -235,6 +235,32 @@ def score_table(report):
             'Video readings can precede late score updates. A dash means unavailable.</p>')
 
 
+def credit_table(report):
+    if "credits" not in report:
+        return ""
+    def points(x):
+        return "—" if type(x) is not int else str(x)
+
+    rows = []
+    for side, credit in report["credits"].items():
+        entries = []
+        for event in credit["events"]:
+            entries.append(f'{event["clock"]} · {event["delta"]:+d} {event["kind"]}')
+        if credit["untimed_foul"]:
+            entries.append(f'{credit["untimed_foul"]} foul points without reliable timing')
+        events = "<br>".join(entries) or "No stable change observed"
+        rows.append(f'<tr><th>{side.title()}</th><td>{points(credit["foul_points"])}</td>'
+                    f'<td>{points(credit["auto_tower"])}</td><td>{points(credit["end_tower"])}</td>'
+                    f'<td>{events}</td></tr>')
+    return ('<h2>Fouls and climbs</h2><table><thead><tr><th>Credited alliance</th>'
+            '<th>Foul points</th><th>Auto climb</th><th>Endgame climb</th>'
+            '<th>Estimated scoreboard changes</th></tr></thead><tbody>' + "".join(rows) +
+            '</tbody></table><p class="sub">Official points come from TBA. The clock shows when '
+            'a change appeared on screen. An infraction may have happened earlier. The overlay '
+            'can freeze at zero. Late points remain untimed. '
+            '<a href="scoreboard.csv" style="color:#7dd3fc">Per-second fuel and scores</a></p>')
+
+
 def render_html(report, out, map_link=None):
     colors = {"blue": ["#60a5fa", "#22d3ee", "#a78bfa"], "red": ["#fb7185", "#fbbf24", "#f472b6"]}
     seen = {"blue": 0, "red": 0}
@@ -273,7 +299,7 @@ def render_html(report, out, map_link=None):
     data = json.dumps({r["team"]: {"color": r["_color"], "path": r["path"]} for r in report["robots"]})
     link = f'<a class="btn" href="{html.escape(map_link)}">Open path map ›</a>' if map_link else ""
     if "lovat" in report:
-        link += '<a class="btn" href="lovat.json">Lovat fuel data</a>'
+        link += '<a class="btn" href="lovat.json">Raw OCR</a>'
     page = f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Scouting report · {html.escape(report['title'])}</title>
 <style>
 body{{margin:0;background:#0b1220;color:#e2e8f0;font:14px -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}}
@@ -297,6 +323,7 @@ dl{{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:0}} dt{{colo
 </style></head><body><main>
 <div class="top"><div><h1>{html.escape(report['title'])}</h1><div class="sub">Video scouting report · auto starts at {report['auto_start_video_s']:.1f} s of the video · positions from one camera</div></div>{score}{link}</div>
 {score_table(report)}
+{credit_table(report)}
 <div class="grid">{''.join(cards)}</div>
 <p class="legend">Map: blue wall on the left, far side at the top. Bright line = auto, faint line = teleop.</p>
 <div class="notes">{'<br>'.join(html.escape(n) for n in report['notes'])}</div>
@@ -333,6 +360,11 @@ def main():
     official = a.match.parent / "official.json"
     if official.exists():
         report["official"] = json.loads(official.read_text())
+    if native.exists():
+        from scoreboard_events import analyze
+        overlay = json.loads(a.timeline.read_text()) if a.timeline and a.timeline.is_file() else {}
+        report["credits"] = analyze(result, overlay, cfg["t0"], report.get("official", {}),
+                                    a.out / "scoreboard.csv")
     report["scoreboard"] = scoreboard(report)
     render_html(report, a.out, a.map_link)
     for r in report["robots"]:

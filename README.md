@@ -45,7 +45,8 @@ batch first. Compact storage keeps reports and interactive paths while removing
 generated working files after verification. Under **Jobs**, pause after a step,
 resume or retry failures. Reopening restores unfinished matches paused.
 
-Optional Lovat OCR reads alliance fuel counters alongside scoreboard totals.
+Every scouting run uses the local Lovat OCR service to read fuel and points.
+See [required native dependencies](DETAILS.md#lovat-fuel-ocr-and-score-comparisons).
 Reports show those readings separately from TBA and flag possible defense
 intervals from opposing robot paths. [Tournament details](DETAILS.md#tournament-scouting)
 
