@@ -811,6 +811,67 @@ The remaining 298 appearances need review, including 63 with no auto path.
 This sample favors visible home-zone routes and does not validate the identity
 of the robots. Earlier reports do not gain the new field filter retroactively.
 
+## Tracking recovery
+
+The named tracker projects the bottom of each robot box through the calibrated
+camera, including frame-specific corrections. Steps above 210 inches/s plus
+23 inches of slack break tracks and prevent impossible reassociations.
+A large departure from recent velocity at short, regular intervals splits a
+possible handoff for independent naming. The same name can survive a real
+turn. Frozen appearance also uses up to one readable example per second
+per team, comparing the three closest views. Hidden reads stay out of the
+gallery. The optimizer omits nonpositive alternatives since unknown earns
+zero and never blocks another assignment.
+
+Gap recovery checks every step including re-entry. Travel, size change and
+deviation from the endpoint chord reduce a chain's score. If teams contest
+a box within 0.12 average score, both chains are withheld. Missing calibration
+keeps the original pixel-based recovery. In old team maps the replay keeps
+the longest physically feasible subset of recovered boxes between direct
+sightings and uses detector confidence to break ties. Raw frame records,
+original files and saved scouting reports remain unchanged. This screen
+removed 4,037 of 18,894 recovery points in 73 Glendale maps and kept all
+219,935 direct tracker positions. A recovered detection still has uncertain
+identity. No extra positions are given to a robot before or after sightings.
+
+### Replay checks
+
+Run `.venv/bin/python evaluate_bridges.py --root . --event 2026cagle` on a
+working directory containing matches and runs. This compares pixel and field
+recovery on identical cached candidates with the same field filter. Of 73
+maps, 67 had aligned raw detections for replay. Each one-second test hides
+the four interior boxes of an uninterrupted track and returns overlapping
+raw detections to the candidate pool. A hit requires IoU of at least 0.5
+with the held-out box. Other tracked robots remain occupied. Natural gaps
+are evaluated separately. The jump test checks the same limit the algorithm
+enforces, so zero jumps is a consistency check.
+
+| Method | Masked hits / 135,092 | Wrong box | No match | Natural boxes added | Excessive steps |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Pixel baseline | 131,101 | 1,911 | 2,080 | 19,057 | 4,372 / 25,061 |
+| Calibrated recovery | 132,553 | 23 | 2,516 | 13,035 | 0 / 18,380 |
+
+For team identity, run evaluate_identity_holdout.py with four time blocks and
+the default 0.8 confidence threshold. Compare the same inputs at commit
+390046c and this revision. Counts below give correct / wrong / unknown.
+Frozen used Glendale QM7 and QM8 plus Canadian Championship SF4M1, SF7M1
+and SF11M1. Trained used Glendale QM9–12 (QM12b replay).
+
+| Cached appearance | Previous | Updated |
+| --- | ---: | ---: |
+| Frozen | 1,932 / 41 / 52 | 1,938 / 34 / 53 |
+| Trained | 1,381 / 38 / 40 | 1,409 / 10 / 40 |
+| Combined | 3,313 / 79 / 92 | 3,347 / 44 / 93 |
+
+The entire trained gain comes from 28 reads in one QM9 window where two
+unseeded teammates had tied appearance scores. A different tie resolution
+can reverse it. These are development checks against OCR and existing tracks.
+Readability, correlated frames and tuning on this set limit generalization.
+The Einstein reference frames were unavailable. No new answer-key score
+is claimed. With all reads visible, compare_runs.py --local on QM7, QM8,
+QM9 and SF7M1 found 20,228 unchanged labels, 57 changes of team, 17 newly
+named and 71 newly unknown. These counts measure stability only.
+
 ## Terrain reconstruction
 
 New named maps and /runs/<map>/terrain.html or terrain.json use terrain.py.

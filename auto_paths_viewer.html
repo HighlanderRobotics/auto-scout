@@ -107,11 +107,13 @@ if(data.team_video){
   const smoothing=document.getElementById('smoothing'),box=smoothing.closest('section');
   smoothing.disabled=true;
   smoothing.parentElement.hidden=true;
-  box.insertAdjacentHTML('afterbegin','<label>Hidden paths <select id="terrain"><option value="on">Terrain estimates</option><option value="off">Observed only</option></select></label>');
+  box.insertAdjacentHTML('afterbegin','<label>Hidden paths <select id="terrain"><option value="on">Terrain estimates</option><option value="off">All detected boxes</option><option value="primary">Tracker only</option></select></label>');
   const mode=document.getElementById('terrain');
   const raw=data.tracks.map(t=>({...t,points:t.points.filter(p=>!p.estimated)}));
-  displayTracks=()=>mode.value==='on'?data.tracks:raw;
-  box.querySelector('small').textContent='Dashed lines and hollow markers estimate motion around hubs and towers. Gaps over 5 s or without a feasible route stay empty.';
+  const primary=raw.map(t=>({...t,points:t.points.filter(p=>!p.bridged)}));
+  displayTracks=()=>mode.value==='on'?data.tracks:mode.value==='primary'?primary:raw;
+  document.getElementById('stats').textContent+=` ${data.summary.recovered_boxes||0} recovered boxes · ${data.summary.rejected_recoveries||0} unsupported recoveries removed.`;
+  box.querySelector('small').textContent='Dashed lines and hollow markers estimate motion around hubs and towers. Tracker only hides recovered boxes and estimates. Gaps over 5 s or without a feasible route stay empty.';
   mode.onchange=()=>draw();
   draw();return;
  }
