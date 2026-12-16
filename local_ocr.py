@@ -98,7 +98,11 @@ def read_bumpers(folder, roster=()):
                                 capture_output=True, text=True, check=True)
         return json.loads(result.stdout)
 
-    files = sorted(folder.glob("*.jpg"))
+    return read_crops(sorted(folder.glob("*.jpg")), roster)
+
+
+def read_crops(files, roster):
+    """Files are paths or references into one job-local compressed buffer."""
     if not files:
         return []
     if not roster:
@@ -133,6 +137,21 @@ def _cell(token, layout):
     return row * cols + col
 
 
+class BufferedCrop:
+    """A JPEG range in a bounded spool shared by both OCR layouts."""
+    def __init__(self, spool, name, jpeg):
+        self.name = name
+        self.spool = spool
+        self.start = spool.tell()
+        self.size = spool.write(jpeg)
+
+    def decode(self):
+        import cv2
+        import numpy as np
+        self.spool.seek(self.start)
+        return cv2.imdecode(np.frombuffer(self.spool.read(self.size), np.uint8), cv2.IMREAD_COLOR)
+
+
 def _read_grid(files, layout):
     import cv2
     import numpy as np
@@ -144,7 +163,7 @@ def _read_grid(files, layout):
         for start in range(0, len(files), size):
             sheet = np.zeros((rows * height, cols * width, 3), dtype=np.uint8)
             for i, path in enumerate(files[start:start + size]):
-                image = cv2.imread(str(path))
+                image = path.decode() if isinstance(path, BufferedCrop) else cv2.imread(str(path))
                 if image is None:
                     raise ValueError(f"Unreadable robot crop: {path}")
                 lower = image[int(image.shape[0] * .34):]

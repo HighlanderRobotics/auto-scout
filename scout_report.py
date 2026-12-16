@@ -20,6 +20,8 @@ import json
 import math
 from pathlib import Path
 
+from camera_shift import frame_matrix
+
 from auto_paths import load_calibration
 from consistent_ids import load_match
 from field_calibration import BUMP_FAR_Y, BUMP_NEAR_Y, HUB, HUB_FACE, HUB_NEAR_Y, L, W
@@ -58,7 +60,7 @@ def side_words(lane, alliance):
 
 
 def load_points(cfg, predictions, calibration_path):
-    _, matrix = load_calibration(calibration_path)
+    calibration, matrix = load_calibration(calibration_path)
     offset_pct = 15.0 / W * 100
     pts = {t: [] for t in cfg["teams"]}
     for path in sorted(Path(predictions).glob("f_*.json")):
@@ -66,9 +68,10 @@ def load_points(cfg, predictions, calibration_path):
         t = round(d["time_s"] - cfg["t0"], 3)
         if not -1 <= t <= MATCH_END + 2:
             continue
+        current = frame_matrix(calibration, matrix, int(path.stem[2:]))
         for r in d["robots"]:
             if r["team"] in pts and r.get("visible", True):
-                c = robot_center(r["box"], matrix, offset_pct)
+                c = robot_center(r["box"], current, offset_pct)
                 if c:
                     pts[r["team"]].append({"t": t, "x": c[0] * L / 100, "y": c[1] * W / 100,
                                            "bridged": bool(r.get("bridged"))})

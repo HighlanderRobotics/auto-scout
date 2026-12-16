@@ -12,6 +12,8 @@ import json
 from collections import defaultdict
 from pathlib import Path
 
+from camera_shift import frame_matrix
+
 from auto_paths import field_position, load_calibration, render_animation
 from consistent_ids import load_match
 from path_stitching import fill_short_gaps
@@ -45,10 +47,11 @@ def build(cfg, predictions, calibration_path, start, duration, source, center_of
             continue
         t = round(video_s - start, 4)
         robots = []
+        current = frame_matrix(calibration, matrix, int(path.stem[2:]))
         for r in data["robots"]:
             named = r["team"] != "unknown"
             identifier = f"{r['team']}:{r['track']}" if named else f"u{r['track']}"
-            field = robot_center(r["box"], matrix, offset_pct)
+            field = robot_center(r["box"], current, offset_pct)
             robots.append({"id": identifier, "box": r["box"], "confidence": r.get("detector_confidence", 1.0), "field": field})
             if not named:
                 unknown_ids.add(identifier)

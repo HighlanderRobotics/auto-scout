@@ -39,12 +39,12 @@
         <div class="field" id="eventOptions" hidden>
           <label for="eventCal">Shared camera calibration</label>
           <select id="eventCal"></select>
-          <small class="hint">Check the camera on one match first. Select only videos with the same field view.</small>
+          <small class="hint">Choose a clicked match from this field. Auto Scout adjusts for camera shifts using its saved frames. Large angle or zoom changes need a separate calibration.</small>
           <label for="eventNaming">Robot naming</label>
           <select id="eventNaming"></select>
           <label><input type="checkbox" id="eventCompact" checked> Compact storage · keep reports and interactive paths</label>
           <small class="hint">After a verified report, remove this job’s downloaded video, extracted frames, bumper crops and model caches. Skip video exports. Original local files stay untouched.</small>
-          <small class="hint">Every match includes fuel and total-score OCR. No scout reports are used.</small>
+          <small class="hint">Every match includes fuel and total-score OCR. For overnight runs on a Mac, keep the lid open and power connected. Active tournament steps prevent idle sleep.</small>
           <div class="inline"><button type="button" class="ghost" id="eventAll">Select all available</button><button type="button" class="ghost" id="eventNone">Clear</button></div>
           <div id="eventRows"></div>
           <small id="eventSpace" class="hint"></small>

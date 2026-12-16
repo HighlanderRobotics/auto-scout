@@ -67,6 +67,17 @@ def stage_track(cfg, out, weights, device):
     if device == "auto":
         device = "mps" if torch.backends.mps.is_available() else "cpu"
     model = YOLO(str(weights))
+    # Save detector output before ByteTrack filters out unconfirmed boxes.
+    # Snapshots must be independent of the tracker's in-place result updates.
+    captured = None
+
+    def capture(predictor):
+        nonlocal captured
+        boxes = predictor.results[0].boxes
+        if boxes is not None and boxes.id is None:
+            captured = boxes.data[:, :5].cpu().tolist()
+
+    model.add_callback("on_predict_postprocess_end", capture)
     tracker = out / "bytetrack.yaml"
     # Short buffer and strict matching keep tracklets pure; the solver re-joins them.
     tracker.write_text("tracker_type: bytetrack\ntrack_high_thresh: 0.3\ntrack_low_thresh: 0.1\n"
@@ -77,6 +88,7 @@ def stage_track(cfg, out, weights, device):
     for n, (index, path) in enumerate(files):
         image = cv2.imread(str(path))
         roi = image[y1:y2, x1:x2]
+        captured = None
         result = model.track(roi, persist=True, tracker=str(tracker.resolve()), device=device, imgsz=960,
                              conf=.1, verbose=False)[0]
         robots = []
@@ -85,9 +97,13 @@ def stage_track(cfg, out, weights, device):
                 bx = [round(box[0] + x1, 1), round(box[1] + y1, 1), round(box[2] + x1, 1), round(box[3] + y1, 1)]
                 robots.append({"track": int(ident), "box": bx, "confidence": round(conf, 4)})
         frames.append({"index": index, "t": frame_time(cfg, index), "frame": path.name, "robots": robots})
+        if captured is not None:
+            frames[-1]["detections"] = detector_candidates(image, cfg["crop"], captured)
         if time.time() - last > 20:
             log(f"track {n + 1}/{len(files)} frames"); last = time.time()
     data = {"weights": str(weights), "weights_sha256": hashlib.sha256(Path(weights).read_bytes()).hexdigest(),
+            "detector": {"crop": cfg["crop"], "imgsz": 960, "conf": .1,
+                         "frames": str(Path(cfg["frames"]).resolve())},
             "frames": frames}
     target.write_text(json.dumps(data))
     log(f"track done: {len(frames)} frames, {len({r['track'] for f in frames for r in f['robots']})} raw track ids")
@@ -117,34 +133,78 @@ def bumper_alliance(crop):
     return ("red" if red > blue else "blue"), round(share, 3)
 
 
-def stage_evidence(cfg, out, tracks):
-    """Local bumper OCR and bumper color for every detection. No API calls."""
+def detector_candidates(image, crop, detections):
+    x, y = crop[:2]
+    out = []
+    for left, top, right, bottom, confidence in detections:
+        box = [left + x, top + y, right + x, bottom + y]
+        alliance, share = bumper_alliance(crop_box(image, box))
+        out.append(dict(box=box, confidence=confidence, alliance=alliance, share=share))
+    return out
+
+
+def stage_evidence(cfg, out, tracks, appearance=None):
+    """Prepare color, bumper and optional appearance inputs with one decode per frame."""
+    from concurrent.futures import ThreadPoolExecutor
+    from tempfile import SpooledTemporaryFile
+    import local_ocr
+    from identity_metric import appearance_crop
+
     target = out / "evidence.json"
     if target.exists():
+        if appearance is not None:
+            raise ValueError("Cached evidence cannot populate appearance inputs")
         return json.loads(target.read_text())
-    import local_ocr
-    crops_dir = out / "ocr_crops"
-    crops_dir.mkdir(exist_ok=True)
     by_name = {p.name: p for _, p in frame_files(cfg)}
-    rows, manifest = [], {}
+    singles = local_ocr.backend() == "vision-single"
+    crops_dir = out / "ocr_crops"
+    if singles:
+        crops_dir.mkdir(exist_ok=True)
+    frames, offset = [], 0
     for fi, frame in enumerate(tracks["frames"]):
-        if not frame["robots"]:
-            continue
+        if frame["robots"]:
+            frames.append((fi, frame, offset))
+            offset += len(frame["robots"])
+
+    def process(item):
+        fi, frame, first = item
         image = cv2.imread(str(by_name[frame["frame"]]))
+        if image is None:
+            raise ValueError(f"Could not decode {frame['frame']}")
+        encoded = []
         for ri, robot in enumerate(frame["robots"]):
+            if appearance is not None:
+                appearance[first + ri] = appearance_crop(image, robot["box"])
             crop = crop_box(image, robot["box"], pad=0.05)
             if not crop.size:
                 continue
             alliance, share = bumper_alliance(crop)
-            rows.append({"fi": fi, "ri": ri, "kind": "color", "alliance": alliance, "share": share})
-            name = f"d{fi:05d}_{ri:02d}.jpg"
+            color = dict(fi=fi, ri=ri, kind="color", alliance=alliance, share=share)
             scale = min(4, 1000 / max(crop.shape[:2]))
             enlarged = cv2.resize(crop, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
-            if not cv2.imwrite(str(crops_dir / name), enlarged):
-                raise OSError(f"Could not save robot crop {name}")
-            manifest[name] = (fi, ri)
-    log(f"evidence: reading {len(manifest)} crops with local {local_ocr.backend()} OCR (no API)")
-    for row in local_ocr.read_bumpers(crops_dir, cfg["teams"]):
+            ok, jpeg = cv2.imencode(".jpg", enlarged)
+            if not ok:
+                raise OSError("Could not encode robot crop")
+            encoded.append((color, f"d{fi:05d}_{ri:02d}.jpg", jpeg))
+        return encoded
+
+    rows, manifest, files = [], {}, []
+    with SpooledTemporaryFile(max_size=96 * 1024**2) as spool:
+        # Native OpenCV releases the GIL. Drain in frame order to preserve cell placement.
+        with ThreadPoolExecutor(max_workers=min(4, os.cpu_count() or 1)) as pool:
+            for start in range(0, len(frames), 32):
+                for group in pool.map(process, frames[start:start + 32]):
+                    for color, name, jpeg in group:
+                        rows.append(color)
+                        manifest[name] = color["fi"], color["ri"]
+                        if singles:
+                            (crops_dir / name).write_bytes(jpeg)
+                        else:
+                            files.append(local_ocr.BufferedCrop(spool, name, jpeg))
+        log(f"evidence: reading {len(manifest)} crops with local {local_ocr.backend()} OCR (no API)")
+        reads = (local_ocr.read_bumpers(crops_dir, cfg["teams"]) if singles else
+                 local_ocr.read_crops(sorted(files, key=lambda f: f.name), cfg["teams"]))
+    for row in reads:
         fi, ri = manifest[row["file"]]
         rows.append({"fi": fi, "ri": ri, "kind": "ocr", "text": row["team"], "confidence": round(row["confidence"], 3)})
     target.write_text(json.dumps(rows))
@@ -340,9 +400,12 @@ def main():
     a.weights = a.weights or Path(cfg.get("weights", ROOT / "runs/local_robot_v1/weights/best.pt"))
     a.out.mkdir(parents=True, exist_ok=True)
     tracks = stage_track(cfg, a.out, a.weights, a.device)
-    stage_evidence(cfg, a.out, tracks)
     import identity_metric
-    identity_metric.prepare(cfg, tracks, a.out, a.device, mode=a.appearance, steps=a.metric_steps)
+    fresh = not any((a.out / f).exists() for f in ("evidence.json", "metric_embeddings.npz"))
+    crops = identity_metric.allocate_crops(tracks) if fresh else None
+    stage_evidence(cfg, a.out, tracks, appearance=crops)
+    identity_metric.prepare(cfg, tracks, a.out, a.device, mode=a.appearance, steps=a.metric_steps, crops=crops)
+    del crops
     if a.stage == "local":
         return
     if a.stage in ("label", "all"):

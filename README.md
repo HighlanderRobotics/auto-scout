@@ -45,6 +45,12 @@ batch first. Compact storage keeps reports and interactive paths while removing
 generated working files after verification. Under **Jobs**, pause after a step,
 resume or retry failures. Reopening restores unfinished matches paused.
 
+For overnight runs on macOS keep the lid open, power connected and the app
+running. Active tournament steps prevent idle sleep. Choose a clicked camera
+with saved frames from the same event. The app adjusts for broadcast shifts
+and flags uncertain alignment for review. Use Fast naming and compact storage
+when throughput matters. [Replay results](DETAILS.md#glendale-qm12-performance-replay)
+
 Every scouting run uses the local Lovat OCR service to read fuel and points.
 See [required native dependencies](DETAILS.md#lovat-fuel-ocr-and-score-comparisons).
 Reports show those readings separately from TBA and flag possible defense

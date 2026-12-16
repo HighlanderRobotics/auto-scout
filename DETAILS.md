@@ -782,6 +782,53 @@ fewer than two matches on either side stops that job for review. Missing reads
 fall back to TBA. Camera changes need manual review. One failed match does not
 stop the rest. Cancel waiting matches under Jobs to let the current match finish.
 
+### Overnight runs and camera alignment
+
+On macOS each active tournament subprocess gets an idle-sleep assertion via
+`caffeinate -i -w PID`. It is released between steps, on cancellation and while
+waiting on pause. Use power, leave the lid open and keep the app running.
+Sleep prevention does not handle closed lids, shutdowns or network failures.
+
+For the same broadcast, select a clicked calibration with a retained reference
+frame. The app compares 110 × 80 grayscale patches around field landmarks every
+25 frames. At least four well-separated landmarks must agree on a translation
+and at least half the sampled frames must align. The saved matrix uses the first
+aligned frame. Later offsets interpolate between samples for both path maps and
+reports. This only handles translation. A changed zoom or viewpoint may require
+new clicks. Low agreement stops that match for review. Standalone calibration
+files without a reference frame retain their fixed mapping.
+
+With Glendale QM8 as the reference, the median first-frame landmark differences
+against existing manual clicks were 2.3, 2.7, 3.1, 2.0 and 3.3 pixels on QM7,
+9, 10, 11 and 12 respectively. These compare camera alignment only.
+
+### Glendale QM12 performance replay
+
+These are separate Apple Silicon timings with saved local inputs. No download,
+training or end-to-end tournament time is included.
+
+| Stage | Previous | Updated | Check |
+| --- | ---: | ---: | --- |
+| Coarse overlay OCR plus Lovat | 104.4 s | 49.7 s | Same 214 parsed overlay rows, final counters and red +15 at 0:22 |
+| Bumper OCR and appearance input preparation | 44.7 s | 27.5 s | Identical hashes for 3,080 evidence records and 2,328 appearance crops |
+| Gap bridging on saved predictions | 23.5 s | 1.1 s | All 825 output frame files identical, 293 boxes added |
+
+On large California videos, the first overlay decode also prepares a losslessly
+encoded 1 Hz scoreboard band for Lovat, padded to retain the original geometry.
+The original video remains available for fallback. The native paired read count
+changed from 110 to 106. Including the independent overlay, usable blue/red
+pairs changed from 143/152 to 143/155. The sample does not establish event-wide
+accuracy. The temporary stream is checked against source size and modification
+time and removed after successful extraction.
+
+Robot crops use an ordered worker pool and a 96 MiB compressed spool which can
+spill to disk. Appearance inputs reuse those frame decodes up to 384 MiB.
+Larger batches use the previous separate pass. Training brightness transforms
+use a 256-value lookup table. Detector candidates are captured before ByteTrack
+and reused for gap filling when the model hash, crop, frame directory, input
+size and confidence bounds agree. Use fresh run directories when replacing
+frame contents in place. `gap_bridge.py --redetect` forces another detector pass.
+
 ### Compact storage and restart
 
 Tournament jobs default to compact storage in the desktop form. This keeps the
