@@ -2,3 +2,5 @@
 -r requirements-paths.txt
 -r requirements-app.txt
 torchvision
+# Apple Silicon installs use the bundled Vision tools instead.
+rapidocr-onnxruntime==1.4.4 ; sys_platform != "darwin"

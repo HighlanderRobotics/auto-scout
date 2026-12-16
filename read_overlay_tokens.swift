@@ -18,7 +18,7 @@ for f in files {
     let req = VNRecognizeTextRequest()
     req.recognitionLevel = .accurate
     req.usesLanguageCorrection = false
-    try? VNImageRequestHandler(cgImage: img).perform([req])
+    try VNImageRequestHandler(cgImage: img).perform([req])
     var tokens: [[String: Any]] = []
     for obs in req.results ?? [] {
         guard let cand = obs.topCandidates(1).first else { continue }

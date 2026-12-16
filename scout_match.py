@@ -7,7 +7,7 @@ Writes matches/NAME/: video.mp4, overlay.jsonl (every overlay text token, 1 per 
 timeline.json (clock and scores per second), frames/ (5 fps from the start of auto, 1920x1080) and
 match.json (title, auto start, the six team numbers read from the overlay). Then calibrate the camera
 (field_calibration.py, or the app) and run `scout_match.py config` to write the match config the
-naming pipeline reads. Local only: Apple Vision reads the overlay; no API calls.
+naming pipeline reads. Local only: local_ocr reads the overlay; no API calls.
 """
 import argparse
 import json
@@ -49,12 +49,6 @@ def ffprobe_duration(video):
     return int(m[1]) * 3600 + int(m[2]) * 60 + float(m[3]) if m else None
 
 
-def overlay_reader():
-    """Compiled Apple Vision overlay reader (bin/read_overlay_tokens)."""
-    from swift_tools import swift_tool
-    return swift_tool("read_overlay_tokens")
-
-
 # ------------------------------------------------------------------ overlay parsing
 
 def parse_clock(t):
@@ -75,7 +69,8 @@ def parse_tokens(tokens):
         if clock is not None and abs(dx) < 120:
             out["clock"] = clock
             continue
-        if re.fullmatch(r"\d{1,3}", t) and 50 < abs(dx) < 230 and h > 28:
+        if re.fullmatch(r"\d{1,3}", t) and 50 < abs(dx) < 230 and (
+                h > 28 or (100 <= abs(dx) <= 140 and 85 <= y <= 110 and h >= 22)):
             out["blue_score" if dx < 0 else "red_score"] = int(t)
             continue
         if abs(dx) < 260 and y < 60 and len(t) > 4 and not re.fullmatch(r"[\d\s/]+", t):
@@ -108,18 +103,13 @@ def read_overlay(video, workdir, fps=1.0, start=None, duration=None, tag="o"):
     cmd += ["-vf", f"fps={fps},scale=1920:1080,crop=1120:230:400:0", "-q:v", "3", str(crops / "o_%05d.jpg")]
     subprocess.run(cmd, check=True)
     n = len(list(crops.glob("*.jpg")))
-    log(f"reading the overlay in {n} images")
-    proc = subprocess.Popen([str(overlay_reader()), str(crops), "400", "0", "1920", "1080"], stdout=subprocess.PIPE, text=True)
-    rows, last = [], time.time()
-    for line in proc.stdout:
-        d = json.loads(line)
+    import local_ocr
+    log(f"reading the overlay in {n} images with {local_ocr.backend()}")
+    rows = []
+    for d in local_ocr.read_tokens(crops, 400, 0):
         i = int(d["file"][2:7]) - 1
         t = (start or 0) + i / fps
         rows.append((round(t, 3), parse_tokens(d["tokens"]), d["tokens"]))
-        if time.time() - last > 20:
-            log(f"overlay {len(rows)}/{n}")
-            last = time.time()
-    proc.wait()
     shutil.rmtree(crops)
     return sorted(rows, key=lambda r: r[0])
 

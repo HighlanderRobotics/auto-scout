@@ -51,10 +51,18 @@ To make the installer zip for other people, run `.venv/bin/python release/build_
   Reuse an earlier robot-naming run (about 1 min) or name robots from scratch (about 15 min). No API cost.
 - **Jobs** shows each step's progress and the live log.
 
-The app is Python with a web-style UI in a native window (pywebview), so the same code runs on Windows
-(`app\launch_windows.bat`) and Linux (`app/launch_linux.sh --install`). Reading bumper numbers uses
-Apple Vision, so naming robots from scratch currently needs a Mac. Details are in
-[DETAILS.md](DETAILS.md#desktop-app-2026-12-13).
+### Local OCR
+
+The desktop pipeline reads up to 60 robot crops per image. If a team has fewer than three
+supporting crops, it automatically retries with larger cells. Each read goes back to its
+original robot crop. Scoreboard images stay at the original overlay resolution.
+
+- **Mac** uses the bundled Apple Vision helper. Set `AUTO_SCOUT_OCR=vision-single` to
+  reproduce the old one-crop-at-a-time bumper reader.
+- **Windows and Linux** use RapidOCR with local PP-OCRv4 models. Install
+  `requirements-desktop.txt` and use `app/launch_windows.bat` or `app/launch_linux.sh --install`.
+  The default install uses the CPU. For NVIDIA acceleration see [CUDA setup and replay results](DETAILS.md#local-ocr).
+- **Existing runs** keep their saved evidence. Choose a new run name to try the new reader.
 
 ## Where we are
 
@@ -173,10 +181,9 @@ annotation records with source-video metadata, frame coordinates, and provenance
 These include unreviewed proposals, so use the documented review/filtering steps
 before training. Videos and credentials are excluded.
 
-For team-number paths on macOS, add `--teams 868,2910,2046,4065,4414,1323`
-to the path command below (use the actual roster for another match). Local Apple
-Vision reads robot crops and merges track fragments with repeated supporting bumper
-reads. Open `teams/animation.html`; its debug link retains anonymous paths.
+For team-number paths, add `--teams 868,2910,2046,4065,4414,1323`
+to the path command below (use the actual roster for another match). Local OCR reads
+robot crops. The tracker merges fragments with repeated supporting bumper reads. Open `teams/animation.html`; its debug link retains anonymous paths.
 Unresolved robots remain in debug. Short dashed joins are estimates; long hidden
 intervals remain unknown. No Claude calls are made. See DETAILS.md for limits.
 On `combind-paths`, compatible fragments reconnect in both directions into one path

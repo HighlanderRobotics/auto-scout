@@ -417,9 +417,8 @@ these are qualitative diagnoses, not detection truth. See
 ### Team-number paths
 
 Add `--teams COMMA_SEPARATED_ROSTER` to `auto_paths.py` to run local bumper OCR
-after tracking. The release launcher source also accepts this flag. This feature
-requires macOS Apple Vision/Swift; it adds no paid requests. Existing v0.1.0 release
-downloads predate this change.
+after tracking. The release launcher source also accepts this flag. The [local OCR backend](#local-ocr)
+makes no paid requests. Existing v0.1.0 release downloads predate this change.
 
 For saved detections, run:
 
@@ -448,7 +447,7 @@ records source IDs, unresolved counts and conflicts, while `evidence.json`,
 Observed paths remain solid. Gaps up to two seconds with displacement <=20 field
 percentage units per second use dashed straight estimated joins. Longer gaps remain
 unknown; no positions are fabricated there. The six-team roster alone does not infer
-an unreadable number. `--evidence` reuses saved reads without rerunning Vision.
+an unreadable number. `--evidence` reuses saved reads without rerunning OCR.
 
 **Free-evidence v3 check (2026-11-05):** unique partial reads, repeated bumper-color
 filtering, close same-color fragment joins, and the strict leftover-team rule were
@@ -631,8 +630,7 @@ home folder needs no privacy prompt, unlike Documents. For testing, `AUTO_SCOUT_
 `swift_tools.swift_tool(name)` runs the compiled Vision helper from `bin/`. It compiles with `swiftc`
 only when the binary is missing or older than its `.swift` source and `swiftc` exists, so friends do not
 need Xcode. Bumper OCR in `consistent_ids.py` now uses it too (it used to run `swift` as an interpreter).
-Intel Macs are not supported (no current PyTorch builds). Windows and Linux can open maps but cannot read
-bumpers or the scoreboard yet.
+Intel Macs are not supported (no current PyTorch builds). For Windows and Linux see [local OCR](#local-ocr).
 
 ### Scout a match (2026-12-13)
 
@@ -640,7 +638,7 @@ Any REBUILT match video, end to end, local and free:
 
 1. `scout_match.py prepare --name N --source URL_OR_FILE` downloads with yt-dlp (1080p max) or copies
    the file to `matches/N/video.mp4`. It cuts the overlay band (x 400-1520, y 0-230) at 1 fps and reads
-   every text token with `read_overlay_tokens.swift` (Apple Vision; compiled once to `bin/`). In
+   text with `local_ocr.read_tokens` using the original full-frame coordinates. In
    `parse_tokens`, the clock is an `m:ss` token within 120 px of center; the scores are large 1-3 digit
    tokens 50-230 px from center; the team numbers are the 2-5 digit runs 175-540 px from center below
    y 70 (logos add stray letters). The teams are the most common triple per side. **Auto start** is 1 s
@@ -707,11 +705,66 @@ points at this project folder; if you move the folder, build again.
 
 **Cross-platform status.** The backend, UI and pipeline are plain Python and HTML. pywebview uses
 WebKit on macOS, Edge WebView2 on Windows and GTK or Qt WebKit on Linux, and falls back to the
-browser. Not yet tested on Windows or Linux. One step is still Mac-only: bumper OCR
-(`read_team_numbers.swift`, Apple Vision) inside `consistent_ids.py local`. The **Reuse** path and
-the map viewer need no OCR. A portable OCR backend (for example PaddleOCR or EasyOCR) would be the
-next step for naming robots from scratch on Windows or Linux. Packaging the Python environment
-itself (PyInstaller) is not done; the launchers use the project's `.venv`.
+browser. Windows and Linux launchers use the project virtual environment. The portable OCR
+path was exercised on macOS CPU. Windows, Linux and CUDA still need hardware testing.
+
+## Local OCR
+
+`AUTO_SCOUT_OCR=auto` uses Apple Vision on macOS and RapidOCR elsewhere. To force the
+portable path on macOS, install `requirements-ocr.txt` and set `AUTO_SCOUT_OCR=rapid`.
+`vision-single` restores the original Swift per-crop bumper reader for comparisons.
+Saved `evidence.json` and `timeline.json` take precedence. Use a fresh run or match directory
+when changing the backend. No images leave the computer.
+
+For an NVIDIA machine, activate the project virtual environment and install a compatible
+CUDA and cuDNN runtime. Follow the [ONNX Runtime compatibility table](https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html).
+After installing desktop requirements, replace the CPU package in that environment.
+The two variants share the same Python import path.
+
+```sh
+python -m pip install -r requirements-desktop.txt
+python -m pip uninstall -y onnxruntime
+python -m pip install onnxruntime-gpu
+```
+
+Check the log for `CUDAExecutionProvider / CUDAExecutionProvider` for the detector and
+recognizer. The code checks the active providers after creating both sessions. A CPU
+entry means that stage is running on CPU. Reinstalling desktop dependencies can restore
+the CPU package. These settings apply to OCR only.
+
+**How batching works.** Keep the lower 66% of each saved robot crop, where the bumper
+usually sits. Pack crops in sorted filename order into a 6 by 10 grid of 160 by 96 pixel
+cells. Reject boxes spanning cells, centered on padding or assigned to unused cells.
+If any roster number has fewer than three distinct crop matches at confidence 0.5 or
+higher, run a second pass with 4 by 6 cells of 256 by 160 pixels. Keep the highest
+confidence for each crop and number pair across passes. The three-crop threshold is a
+heuristic. Some numbers may still be unreadable. The solver continues to use exact
+roster matches and bumper color. The overlay parser keeps missing digits unknown.
+
+**2026 replay on Apple Silicon.** Baseline times come from the original application
+logs. The replay regenerated crops and local OCR evidence from the same frames and
+tracklets, then reran the identity solver with the original appearance embeddings.
+Timings exclude tracking, training and solving. They are single observations under
+different system loads. The crop + OCR columns include crop export and color checks.
+
+| Match | Old crop + OCR | New crop + OCR | Old → new exact roster hits | Same label, including unknowns |
+| --- | ---: | ---: | ---: | ---: |
+| Glendale QM8 | 132 s | 63.9 s | 420 → 492 | 4,548 / 4,548 |
+| NorCal SF7M1 | 157 s | 109.9 s | 239 → 264 | 4,303 / 4,316 |
+
+Hits count unique crop and roster number pairs at confidence ≥0.5. On Glendale the OCR
+portion took about 26 s versus 112 s previously. On NorCal it took about 85 s versus
+131 s. Compact cells alone lost 254 and 1323 on NorCal and changed hundreds of
+assignments. The retry recovered 20 direct reads for 254. Neither the original nor the
+new reader got a direct hit for 1323. Twelve previously named detections became
+unknown and one changed teams. The old labels are a stability check with no independent
+identity ground truth. `compare_runs.py` also reported 100% rounded agreement on
+overlapping named boxes after filtering unknowns. The table includes unknowns and
+compares every detection by frame and track ID.
+
+A separate CPU RapidOCR check on 16 one-second Glendale QM8 overlay frames recovered
+both rosters on all 16 and both scores on 10. The 360-crop sample yielded 66 distinct
+roster hits after retry. This check does not measure accuracy or RTX performance.
 
 ## Consistent team identity (2026-12-12)
 
@@ -726,7 +779,7 @@ and swapped 868/2910 at lower prices.
 1. **Tracklets.** Local detector + ByteTrack with a short buffer. Tracks are usually pure: on the
    checked clip, giving each track its true majority name would cover 96% of boxes; only three
    tracks jumped between robots.
-2. **Local evidence for every box.** Apple Vision bumper OCR (exact roster numbers only) and
+2. **Local evidence for every box.** Batched bumper OCR (exact roster numbers only) and
    bumper color (red/blue pixel share in the lower half of the box).
 3. **Per-match appearance model, no labels.** ResNet18 (ImageNet start; layer3/layer4 + a small
    head trained) learns from the match itself: two crops of one track a few seconds apart are the
