@@ -45,6 +45,9 @@ batch first. Compact storage keeps reports and interactive paths while removing
 generated working files after verification. Under **Jobs**, pause after a step,
 resume or retry failures. Reopening restores unfinished matches paused.
 
+Install the video downloader with its default dependencies from `requirements-data.txt`.
+Interrupted transfers can retry automatically. Use **Jobs** to retry remaining failures.
+
 For overnight runs on macOS keep the lid open, power connected and the app
 running. Active tournament steps prevent idle sleep. Choose a clicked camera
 with saved frames from the same event. The app adjusts for broadcast shifts
