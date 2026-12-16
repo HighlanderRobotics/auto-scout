@@ -118,6 +118,15 @@ def read_overlay(video, workdir, fps=1.0, start=None, duration=None, tag="o"):
     return sorted(rows, key=lambda r: r[0])
 
 
+def missing_scoreboard(rows):
+    """End cards may carry the title even when gameplay has no overlay."""
+    return len(rows) >= 15 and not any(
+        p.get("clock") is not None or
+        (p.get("blue_score") is not None and p.get("red_score") is not None)
+        or len(p.get("blue", [])) == len(p.get("red", [])) == 3
+        for _, p, _ in rows)
+
+
 def find_auto_start(rows):
     """Auto starts 1 s before the clock first shows 0:19 (it shows 0:20 until 19 s remain),
     in the first run where the clock counts down from 0:20 and later shows teleop time."""
@@ -176,8 +185,28 @@ def prepare(name, source, frames_only=False):
     d.mkdir(parents=True, exist_ok=True)
     video = d / "video.mp4"
     if not video.exists():
-        download(source, video)
+        # Only reuse our own earlier attempt with identical recorded provenance.
+        key = re.fullmatch(r"(2026[a-z0-9]+_\w+?)_retry\d+", name)
+        if key and source.startswith("https://www.youtube.com/watch?v="):
+            for prev in [MATCHES / key[1], *sorted(MATCHES.glob(key[1] + "_retry[0-9]*"))]:
+                old = prev / "video.mp4"
+                info = prev / "match.json"
+                if prev.is_symlink() or not old.is_file() or old.is_symlink() or not info.is_file():
+                    continue
+                try:
+                    meta = json.loads(info.read_text())
+                    if (meta.get("source") == source and meta.get("name") == prev.name
+                            and (ffprobe_duration(old) or 0) >= MATCH_S):
+                        log(f"reusing verified source from {prev.name}")
+                        shutil.copy2(old, video)
+                        break
+                except (ValueError, AttributeError):
+                    continue
+        if not video.exists():
+            download(source, video)
     duration = ffprobe_duration(video)
+    if not duration:
+        raise SystemExit("Unreadable video. Choose a complete recording that plays in a video player.")
     log(f"video is {duration:.0f} s")
 
     timeline_path = d / "timeline.json"
@@ -190,7 +219,9 @@ def prepare(name, source, frames_only=False):
                 f.write(json.dumps({"t": t, "tokens": tokens}) + "\n")
         coarse = find_auto_start(rows)
         if coarse is None:
-            raise SystemExit("Could not find the start of auto: the overlay clock never counted down from 0:20.")
+            if missing_scoreboard(rows):
+                raise SystemExit("Missing scoreboard. No readable game clock, score pair or full roster. Choose a feed with the scoreboard visible during play.")
+            raise SystemExit("Auto start unclear. Choose a clip that includes the countdown from 0:20 with the scoreboard visible.")
         # Refine to 0.2 s around the first 0:19.
         fine = read_overlay(video, d, fps=5.0, start=max(0.0, coarse - 1.0), duration=3.0, tag="fine")
         auto_start = find_auto_start(fine + [r for r in rows if r[0] > coarse + 2]) or coarse

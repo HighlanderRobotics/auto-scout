@@ -28,6 +28,7 @@ class TournamentTests(unittest.TestCase):
         self.enterContext(patch.multiple(lovat_ocr, BINARY=root / self.camera, TEMPLATE=root / self.camera))
         queue = B.JobQueue.__new__(B.JobQueue)
         queue.paused = set()
+        queue.closing = False
         queue.cv, queue.jobs, queue.order = threading.Condition(), {}, []
         self.enterContext(patch.multiple(B, ROOT=root, MATCHES=root / "matches",
                                          LOGS=root / "logs", RUNS=root / "runs", QUEUE=queue))
@@ -36,6 +37,26 @@ class TournamentTests(unittest.TestCase):
         self.body = dict(event="2026cagle", matches=[match()], naming="frozen",
                          selected=["2026cagle_qm1"], calibration=self.camera)
         self.body["digest"] = B.tournament(self.body)["digest"]
+
+    def test_live_job_without_archive_survives_restart(self):
+        self.body["matches"][0]["videos"] = []
+        self.body["digest"] = B.tournament(self.body)["digest"]
+        folder = B.RUNS / "live"
+        folder.mkdir(parents=True)
+        clip = folder / ("a" * 32 + ".mp4")
+        clip.touch()
+        with patch.object(B.LIVE, "start") as start:
+            B.start_live(self.body)
+            _, _, schedule, add = start.call_args.args
+            self.assertTrue(add(schedule[1], clip))
+            self.assertFalse(add(schedule[1], clip))
+        job = B.QUEUE.jobs[B.QUEUE.order[0]]
+        job.status = "failed"
+        restored = B.rebuild(job.settings())
+        self.assertEqual(restored.meta["source"], str(clip))
+        self.assertEqual(restored.row["video"], "")
+        with self.assertRaises(ValueError):
+            B.validate_clip("../invalid.mp4")
 
     def test_order_missing_video_and_roster(self):
         missing = match("sf1m1")

@@ -27,6 +27,10 @@ document.querySelectorAll('nav button, [data-go]').forEach(b => b.onclick = () =
 
 async function refresh() {
   state = await api('/api/state');
+  const live = state.live || {};
+  $('#liveStatus').textContent = live.message ? live.message + ' · ' + live.count + ' queued from stream' : '';
+  $('#liveStop').hidden = !live.active;
+  $('#liveStart').disabled = !!live.active;
   renderMaps(); renderForm(); renderBadge();
   if ($('#view-jobs').classList.contains('active')) renderJobList();
 }
@@ -154,7 +158,7 @@ function renderJobList() {
   for (const j of state.jobs) {
     const row = document.createElement('div');
     row.className = 'card job-row' + (j.id === selectedJob ? ' sel' : '');
-    row.innerHTML = `<b>${esc(j.name)}</b><span class="sub" style="color:var(--muted)">${ago(j.created)}</span><div class="spacer"></div>
+    row.innerHTML = `<b>${esc(j.name)}${j.meta.warning ? ' · Review OCR' : ''}</b><span class="sub" style="color:var(--muted)">${ago(j.created)}</span><div class="spacer"></div>
       <div class="bar"><i style="width:${Math.round(progress(j) * 100)}%"></i></div><span class="pill ${j.status}">${j.status}</span>`;
     row.onclick = () => { selectedJob = j.id; renderJobs(); };
     list.appendChild(row);
@@ -172,8 +176,8 @@ async function pollJob() {
   $('#jobStatus').className = `pill ${j.status}`; $('#jobStatus').textContent = j.status;
   $('#jobCancel').hidden = !(j.status === 'running' || j.status === 'queued');
   $('#jobOpen').hidden = j.status !== 'done';
-  $('#jobError').textContent = j.error || '';
-  $('#jobSteps').innerHTML = j.steps.map((s, i) => `<li class="${s.status}"><span class="dot">${s.status === 'done' ? '✓' : s.status === 'failed' ? '!' : i + 1}</span>
+  $('#jobError').textContent = j.error || j.meta.warning || '';
+  $('#jobSteps').innerHTML = j.steps.map((s, i) => `<li class="${s.status}"><span class="dot">${s.status === 'done' ? '✓' : ['failed','warning'].includes(s.status) ? '!' : i + 1}</span>
     ${esc(s.title)}<span class="time">${s.status === 'pending' ? '' : s.status === 'skipped' ? 'skipped' : dur(s.started, s.ended)}</span></li>`).join('');
   const log = $('#jobLog'), atBottom = log.scrollTop + log.clientHeight >= log.scrollHeight - 30;
   log.textContent = j.log || 'Waiting for output…';
@@ -191,7 +195,7 @@ async function pollJob() {
   if (state.jobs.find(x => x.id === j.id)?.status !== j.status) refresh();
   if (live && $('#view-jobs').classList.contains('active')) jobTimer = setTimeout(pollJob, 1500);
 }
-setInterval(() => { if (state && state.busy) refresh(); }, 5000);
+setInterval(() => { if (state && (state.busy || state.live?.active)) refresh(); }, 5000);
 
 // ------------------------------------------------------------ scout a match
 function openPage(title, url, mapName) {
@@ -410,6 +414,20 @@ $('#eventForm').onsubmit = async e => {
     updateSelection();
   } catch (err) { $('#eventError').textContent = err.message; }
   finally { $('#previewEvent').disabled = false; }
+};
+$('#liveStart').onclick = async () => {
+  if (!preview) return;
+  $('#liveStart').disabled = true;
+  $('#eventError').textContent = '';
+  try {
+    await api('/api/live/start', {...preview.body, digest: preview.digest, url: $('#liveUrl').value,
+      calibration: $('#eventCal').value, naming: $('#eventNaming').value, compact: $('#eventCompact').checked});
+    await refresh();
+  } catch (err) { $('#eventError').textContent = err.message; $('#liveStart').disabled = false; }
+};
+$('#liveStop').onclick = async () => {
+  try { await api('/api/live/stop', {}); await refresh(); }
+  catch (err) { toast(err.message); }
 };
 $('#eventStart').onclick = async () => {
   $('#eventStart').disabled = true;

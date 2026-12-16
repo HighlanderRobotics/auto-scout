@@ -28,7 +28,9 @@
       <div><h1>Scout a match</h1><p>Give it a match video. It reads the scoreboard, follows every robot, and writes a report per team. Everything runs on this computer for free.</p></div>
     </header>
     <details class="card event-panel">
-      <summary>Scout a tournament</summary>
+      <summary>Scout a tournament or livestream</summary>
+      <div class="inline"><span id="liveStatus" role="status" class="hint"></span>
+        <button type="button" id="liveStop" class="ghost" hidden>Stop capture</button></div>
       <form id="eventForm" class="form">
         <div class="field">
           <label for="eventKey">2026 event key</label>
@@ -44,7 +46,12 @@
           <select id="eventNaming"></select>
           <label><input type="checkbox" id="eventCompact" checked> Compact storage · keep reports and interactive paths</label>
           <small class="hint">After a verified report, remove this job’s downloaded video, extracted frames, bumper crops and model caches. Skip video exports. Original local files stay untouched.</small>
-          <small class="hint">Every match includes fuel and total-score OCR. For overnight runs on a Mac, keep the lid open and power connected. Active tournament steps prevent idle sleep.</small>
+          <small class="hint">Unverified fuel readings are flagged for review. For overnight runs on a Mac, keep the lid open and power connected. Active tournament steps prevent idle sleep.</small>
+          <label for="liveUrl">YouTube Live · qualifications</label>
+          <div class="inline"><input id="liveUrl" placeholder="https://www.youtube.com/watch?v=…">
+            <button type="button" class="primary" id="liveStart">Start capture</button></div>
+          <small class="hint">Watches all scheduled qualifications, including those without video links. Start before auto. Finished clips enter Jobs automatically. Keep the app open. Stopping discards the current partial clip.</small>
+          <label>Archived videos</label>
           <div class="inline"><button type="button" class="ghost" id="eventAll">Select all available</button><button type="button" class="ghost" id="eventNone">Clear</button></div>
           <div id="eventRows"></div>
           <small id="eventSpace" class="hint"></small>
@@ -184,8 +191,8 @@
       </div>
       <ol class="steps" id="jobSteps"></ol>
       <div class="error" id="jobError"></div>
-      <div class="log-head"><b>Log</b><button class="link" id="jobLogReveal">Show log file</button></div>
-      <pre class="log" id="jobLog"></pre>
+      <details><summary>Technical log</summary><div class="log-head"><b>Log</b><button class="link" id="jobLogReveal">Show log file</button></div>
+      <pre class="log" id="jobLog"></pre></details>
     </div>
   </section>
 </main>
