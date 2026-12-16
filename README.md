@@ -34,6 +34,20 @@ Vision readers. See [local test setup](DETAILS.md#continuous-integration).
 
 ## Desktop app
 
+### Compare autonomous routes
+
+Open **Auto paths** in the sidebar, select an event and team, and use the
+20-second playback slider. The selected match is teal. Other paths show how
+closely that team repeated the route. Select a pattern to compare only those
+matches. A star marks its representative recording. **Review** shows paths
+that lack reliable coverage. Select a match to see the reason.
+
+The library reads completed reports named with 2026 TBA match keys, including
+retry folders, without reprocessing video. For a standalone viewer, CSV and
+JSON with normalized positions, run
+`.venv/bin/python auto_routes.py --runs runs --event 2026cagle --out runs/glendale-autos`.
+[Grouping rules and limitations](DETAILS.md#autonomous-route-library)
+
 ### Starting positions and people near the field
 
 New calibrated 2026 scouting jobs automatically check the two alliance starting
