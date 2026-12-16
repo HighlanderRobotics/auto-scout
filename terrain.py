@@ -165,12 +165,54 @@ def reconstruct(points,fps):
     return out
 
 
+def reliable_anchors(points):
+    """Clean legacy detector recoveries between two original tracker sightings.
+
+    Keep the largest feasible subset in time order. Detector confidence breaks
+    ties. Missing tracker endpoints cannot establish an identity on their own.
+    """
+    measured = [p for p in points if not p.get("estimated")]
+    out = []
+    pending = []
+    for p in measured:
+        if p.get("bridged") or str(p.get("source_id", "")).endswith(":None"):
+            pending.append(dict(p, bridged=True))
+            continue
+        if out and pending:
+            nodes = [out[-1], *pending, p]
+            paths = [(0, 0., [])]
+            for j,b in enumerate(nodes[1:], 1):
+                best = None
+                for i in range(j):
+                    if paths[i] is None:
+                        continue
+                    a = nodes[i]
+                    dt = b["t"] - a["t"]
+                    if dt <= 0 or math.dist(inches(a),inches(b)) > 210*dt+23:
+                        continue
+                    count, score, ids = paths[i]
+                    candidate = (count+1,score+b.get("confidence",0.),ids+[j])
+                    if best is None or candidate[:2] > best[:2]:
+                        best = candidate
+                paths.append(best)
+            if paths[-1]:
+                out.extend(nodes[k] for k in paths[-1][2][:-1])
+        pending.clear()
+        out.append(p)
+    return out, len(measured)-len(out)
+
+
 def upgrade(data):
-    if data.get("identity_mode")!="team" or data.get("terrain_version"):
+    if data.get("identity_mode")!="team" or data.get("terrain_version")==2:
         return data
+    rejected = 0
     for track in data["tracks"]:
-        track["points"]=reconstruct(track["points"],data["fps"])
-    data["terrain_version"]=1
+        anchors, removed = reliable_anchors(track["points"])
+        rejected += removed
+        track["points"]=reconstruct(anchors,data["fps"])
+    data["terrain_version"]=2
+    data["summary"]["rejected_recoveries"] = rejected
+    data["summary"]["recovered_boxes"] = sum(bool(p.get("bridged")) for t in data["tracks"] for p in t["points"])
     data["max_gap_s"]=1.5/data["fps"]
     data["identity_note"]="Names from consistent_ids.py. Hollow points and dashed lines show estimated motion between sightings up to five seconds apart."
     data["summary"]["estimated_path_points"]=sum(bool(p.get("estimated")) for t in data["tracks"] for p in t["points"])

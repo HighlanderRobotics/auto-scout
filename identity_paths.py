@@ -61,7 +61,8 @@ def build(cfg, predictions, calibration_path, start, duration, source, center_of
                 out_of_field += 1
             else:
                 points[r["team"]].append({"t": t, "x": field[0], "y": field[1],
-                                          "confidence": r.get("detector_confidence", 1.0), "source_id": identifier})
+                                          "confidence": r.get("detector_confidence", 1.0), "source_id": identifier,
+                                          "bridged": bool(r.get("bridged"))})
         frames.append({"t": t, "video_s": video_s, "robots": robots})
     tracks = []
     for team in cfg["teams"]:

@@ -13,6 +13,7 @@ writes RUN/predictions_bridged/ and RUN/gap_bridge.json; score it with score_ide
 """
 import argparse
 import hashlib
+import math
 import json
 import shutil
 from collections import defaultdict
@@ -21,6 +22,10 @@ from pathlib import Path
 import cv2
 
 from consistent_ids import detector_candidates, load_match
+
+
+PARAMS = {"max_speed_px_s": 900, "margin_px": 160, "max_area_ratio": 2.5, "max_skip": 3, "skip_penalty": 0.05,
+         "overlap_iou": 0.3, "color_share": 0.7}
 
 
 def iou(a, b):
@@ -73,7 +78,7 @@ def color_ok(c, alliance, p):
     return not (alliance and c["alliance"] and c["alliance"] != alliance and c["share"] >= p["color_share"])
 
 
-def best_chain(start, end, gap_frames, candidates, fps, p):
+def best_chain(start, end, gap_frames, candidates, fps, p, guard=None):
     """Highest-scoring path start -> (one box per frame, frames may be skipped) -> end.
 
     start/end: (frame_index, box). candidates: {frame_index: [cand]}. Score is the sum of confidences
@@ -82,6 +87,9 @@ def best_chain(start, end, gap_frames, candidates, fps, p):
     for f in gap_frames:
         nodes += [(f, c["box"], c["confidence"], c) for c in candidates.get(f, [])]
     nodes.append((end[0], end[1], 0.0, None))
+    # Camera perspective makes a fixed pixel radius far too generous at the
+    # back of the field. Use both endpoints, including the final re-entry.
+    positions = [guard.floor(f, b) for f,b,_,_ in nodes] if guard else None
     best = [None] * len(nodes)
     best[0] = (0.0, None)
     for j in range(1, len(nodes)):
@@ -92,7 +100,25 @@ def best_chain(start, end, gap_frames, candidates, fps, p):
                 continue
             if not plausible(bi, bj, (fj - fi) / fps, p):
                 continue
-            s = best[i][0] + cj - p["skip_penalty"] * (fj - fi - 1)
+            penalty = 0.
+            if positions is not None:
+                a, b = positions[i], positions[j]
+                if a is None or b is None:
+                    continue
+                dt = (fj-fi)/fps
+                distance = math.dist(a,b)
+                if distance > 210*dt + 23:
+                    continue
+                # Penalize high-speed excursions and abrupt size changes.
+                # A direct skip is cheaper than a detour to a bystander.
+                penalty = .55*(distance/(210*dt+10))**2
+                penalty += .12*abs(math.log(area(bi)/area(bj)))
+                if j < len(nodes)-1 and positions[0] and positions[-1]:
+                    frac = (fj-start[0])/(end[0]-start[0])
+                    expected = tuple(x+(y-x)*frac for x,y in zip(positions[0],positions[-1]))
+                    radius = 20+70*min(fj-start[0],end[0]-fj)/fps
+                    penalty += .25*(math.dist(b,expected)/radius)**2
+            s = best[i][0] + cj - penalty - p["skip_penalty"] * (fj - fi - 1)
             if best[j] is None or s > best[j][0]:
                 best[j] = (s, i)
     if best[-1] is None:
@@ -102,6 +128,31 @@ def best_chain(start, end, gap_frames, candidates, fps, p):
         chain.append(nodes[k])
         k = best[k][1]
     return list(reversed(chain)), best[-1][0]
+
+
+def select_bridges(proposals, calibrated):
+    """Reject close contests instead of breaking ties by roster order."""
+    claims = defaultdict(list)
+    for q in proposals:
+        for f,c in q["boxes"]:
+            claims[f,id(c)].append(q["score"]/len(q["boxes"]))
+    contested = set()
+    if calibrated:
+        for key, scores in claims.items():
+            if len(scores)>1:
+                first,second = sorted(scores, reverse=True)[:2]
+                if first-second < .12:
+                    contested.add(key)
+    def priority(q):
+        return q["score"]/len(q["boxes"]) if calibrated else q["score"]
+    claimed, accepted = set(), []
+    for q in sorted(proposals, key=priority, reverse=True):
+        keys = {(f,id(c)) for f,c in q["boxes"]}
+        if keys & (claimed | contested):
+            continue
+        claimed.update(keys)
+        accepted.append(q)
+    return accepted
 
 
 def main():
@@ -121,8 +172,7 @@ def main():
     from field_guard import from_config
     cfg = load_match(a.match)
     guard = from_config(cfg)
-    p = {"max_speed_px_s": 900, "margin_px": 160, "max_area_ratio": 2.5, "max_skip": 3, "skip_penalty": 0.05,
-         "overlap_iou": 0.3, "color_share": 0.7}
+    p = PARAMS
     alliance_of = {t: side for side in ("red", "blue") for t in cfg.get(side, [])}
     src, dst = a.run / a.predictions_name, a.run / a.out_name
     frames = {int(f.stem[2:]): json.loads(f.read_text()) for f in sorted(src.glob("f_*.json"))}
@@ -169,7 +219,7 @@ def main():
     for team, start, end in gaps:
         gap_frames = list(range(start[0] + 1, end[0]))
         allowed = {f: [c for c in raw.get(f, []) if color_ok(c, alliance_of.get(team), p)] for f in gap_frames}
-        found = best_chain(start, end, gap_frames, allowed, fps, p)
+        found = best_chain(start, end, gap_frames, allowed, fps, p, guard)
         if not found or not found[0]:
             continue
         chain, s = found
@@ -177,15 +227,7 @@ def main():
         if coverage >= a.min_coverage:
             proposals.append({"team": team, "start": start[0], "end": end[0], "score": s, "coverage": coverage,
                               "boxes": [(f, c) for f, _, _, c in chain]})
-    # Strongest chains first; a raw box can belong to one team only.
-    proposals.sort(key=lambda q: -q["score"])
-    claimed, accepted = set(), []
-    for q in proposals:
-        keys = {(f, id(c)) for f, c in q["boxes"]}
-        if keys & claimed:
-            continue
-        claimed |= keys
-        accepted.append(q)
+    accepted = select_bridges(proposals, guard is not None)
 
     if dst.exists():
         shutil.rmtree(dst)
@@ -199,7 +241,7 @@ def main():
             added += 1
     for f, d in frames.items():
         (dst / f"f_{f:04d}.json").write_text(json.dumps(d))
-    report = {"weights": str(weights), "params": p, "min_conf": a.min_conf, "gaps": len(gaps),
+    report = {"calibrated_motion": guard is not None, "weights": str(weights), "params": p, "min_conf": a.min_conf, "gaps": len(gaps),
               "proposed": len(proposals), "accepted": len(accepted), "boxes_added": added,
               "bridges": [{"team": q["team"], "from_frame": q["start"], "to_frame": q["end"],
                            "boxes": len(q["boxes"]), "coverage": round(q["coverage"], 2)} for q in accepted]}

@@ -195,11 +195,14 @@ For the 2D autonomous map with these names (all six teams; the old map showed fo
 before drawing the map: Einstein 595 -> 644 correct boxes, still 0 wrong.
 Field positions use a seven-landmark camera calibration matched to the REBUILT manual field sizes
 (check image: `docs/images/einstein_calibration_v2.jpg`).
-For team maps, switch **Hidden paths** between terrain estimates and observed
-positions. Dashed lines and hollow markers show feasible movement through
+For team maps, **Hidden paths** offers three views. **Tracker only** shows
+direct tracked detections. **All detected boxes** adds lower-confidence
+recoveries supported by motion between two sightings. **Terrain estimates**
+also fills feasible gaps. Opening an old replay screens unsupported recoveries
+in memory. Rerunning the pipeline is required to recompute team identities. Dashed lines and hollow markers show feasible movement through
 trenches, across bumps and around hubs and towers between sightings at most
 five seconds apart. The app rebuilds saved team maps on demand. Previously
-exported files stay unchanged. See [validation results](DETAILS.md#terrain-reconstruction).
+exported files stay unchanged. See [tracking tests](DETAILS.md#tracking-recovery) and [terrain validation](DETAILS.md#terrain-reconstruction).
 
 Details, commands for a new match, and all scores: [DETAILS.md](DETAILS.md#consistent-team-identity-2026-12-12).
 
