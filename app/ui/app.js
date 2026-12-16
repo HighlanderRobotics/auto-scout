@@ -20,7 +20,7 @@ function dur(a, b) { if (!a) return ''; const s = Math.round((b || Date.now() / 
 // ------------------------------------------------------------ navigation
 function show(view) {
   document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === `view-${view}`));
-  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('active', b.dataset.view === view || (view === 'viewer' && b.dataset.view === 'maps') || (view === 'match' && b.dataset.view === 'scout')));
+  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('active', b.dataset.view === view || (view === 'viewer' && b.dataset.view === ($('#viewerFrame').getAttribute('src') === '/auto-paths' ? 'routes' : 'maps')) || (view === 'match' && b.dataset.view === 'scout')));
   if (view === 'jobs') renderJobs();
 }
 document.querySelectorAll('nav button, [data-go]').forEach(b => b.onclick = () => show(b.dataset.view || b.dataset.go));
@@ -206,6 +206,7 @@ function openPage(title, url, mapName) {
   $('#viewerTab').onclick = () => window.open(url, '_blank');
   show('viewer');
 }
+$('#routeLibrary').onclick = () => openPage('Auto paths', '/auto-paths');
 const statusWords = {needs_calibration: 'Check teams and camera', ready: 'Ready to scout', done: 'Scouted'};
 function renderScouts() {
   const list = $('#scoutList');

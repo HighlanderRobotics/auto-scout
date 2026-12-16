@@ -178,6 +178,10 @@ def robot_report(team, alliance, points, fps):
     r["lovat_draft"] = {"scouter": "Video Scout", "draft": True, "events": events,
                         "note": "Positions from video; CROSS only. Scoring, intake, defense and climbs are not measured."}
     r["path"] = [[round(p["t"], 1), round(p["x"] / L * 100, 2), round(p["y"] / W * 100, 2)] for p in points]
+    from auto_routes import classify
+    route = classify(r)
+    r["auto"]["standardized"] = {key: route[key] for key in
+                                  ("start", "route", "exit_lane", "trips", "returns", "issues")}
     return r
 
 
@@ -279,14 +283,16 @@ def render_html(report, out, map_link=None):
         z = t["zones"] or {}
         bar = "".join(f'<i style="width:{z.get(k, 0) * 100:.1f}%;background:{c}" title="{lbl} {pct(z.get(k))}"></i>'
                       for k, c, lbl in (("own_zone", "#334155", "own zone"), ("neutral", "#64748b", "neutral"), ("opponent_zone", "#f59e0b", "opponent zone")))
-        start = a["start"]["position"] if a["start"] else "not seen at the start"
+        route = a.get("standardized", {})
+        start = route.get("start", a["start"]["position"] if a["start"] else "not seen at the start")
+        category = route.get("route", "Unknown") + (" · review" if route.get("issues") else "")
         pressure = r.get("possible_defense", {})
         spans = ", ".join(f'{s["start"]}–{s["end"]} s vs {html.escape(s["opponent"])}'
                           for s in pressure.get("intervals", []))
         cards.append(f"""<section class="robot {r['alliance']}"><header><span class="dot" style="background:{col}"></span><h2>{html.escape(r['team'])}</h2>
 <span class="tag">{r['alliance']}</span></header><canvas data-team="{html.escape(r['team'])}" width="520" height="260"></canvas>
 <h3>Auto <small>seen {pct(a['visible'])} of the time</small></h3>
-<dl><dt>Started</dt><dd>{html.escape(start)}</dd><dt>Left alliance zone</dt><dd>{yes(a['left_alliance_zone'])}</dd>
+<dl><dt>Auto path</dt><dd>{html.escape(category)}</dd><dt>Started</dt><dd>{html.escape(start)}</dd><dt>Left alliance zone</dt><dd>{yes(a['left_alliance_zone'])}</dd>
 <dt>Reached center line</dt><dd>{yes(a['reached_center_line'])}</dd><dt>Drove</dt><dd>{a['distance_ft']} ft seen</dd></dl>
 <ul class="cross">{cross}</ul>
 <h3>Teleop <small>seen {pct(t['visible'])} of the time</small></h3>

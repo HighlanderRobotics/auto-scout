@@ -766,6 +766,40 @@ A separate CPU RapidOCR check on 16 one-second Glendale QM8 overlay frames recov
 both rosters on all 16 and both scores on 10. The 360-crop sample yielded 66 distinct
 roster hits after retry. This check does not measure accuracy or RTX performance.
 
+## Autonomous route library
+
+The app serves /auto-paths from auto_routes.py and auto_routes.html. It selects
+one report per 2026 event and TBA match key, preferring the most recently
+modified attempt. The viewer recomputes on opening. Individual reports created
+after this change also store auto.standardized on each robot.
+
+The 100 samples cover [0,20) seconds at 5 Hz. Positions are inches from the
+team's wall and driver-left rail. Red coordinates rotate by 180 degrees.
+An isolated spike is dropped when both jumps exceed 50 inches and the two
+neighbors are at most 60 inches apart. Straight interpolation spans at most
+0.6 seconds and 250 inches per second. Longer gaps remain blank.
+
+The opening lane uses at least two plausible samples in the first second.
+Three consecutive samples beyond the neutral edge of the hub plus six inches
+count as a neutral visit. Three back inside the alliance zone count as a
+return. A missing exit lane stays unknown. Classifications describe observed
+motion only. They cannot establish intake, scoring, climb or breakdown intent.
+
+Grouping requires at least 60 original samples, a usable start and finish,
+no gap beyond three seconds, no remaining short implausible jumps and no
+excursion beyond midfield by over 50 inches. Each new route joins the closest
+compatible group in match order. Every pair must agree on lane and motion
+type and have at least 50 shared ticks, median offset at most 48 inches and
+90th percentile at most 95 inches. The most central actual path represents
+the group. Pattern numbers are local to the team, sorted by frequency, and
+can change as more matches arrive.
+
+Glendale replay used 73 older reports with 438 robot appearances. 141 passed
+the grouping checks. Of 75 groups, 24 contain multiple matches across 20 teams.
+The remaining 297 appearances need review, including 63 with no auto path.
+This sample favors visible home-zone routes and does not validate the identity
+of the robots. Earlier reports do not gain the new field filter retroactively.
+
 ## Field filter
 
 [2026 game manual, G303](https://firstfrc.blob.core.windows.net/frc2026/Manual/HTML/2026GameManual.htm)
