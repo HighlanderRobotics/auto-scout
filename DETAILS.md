@@ -811,7 +811,62 @@ The remaining 298 appearances need review, including 63 with no auto path.
 This sample favors visible home-zone routes and does not validate the identity
 of the robots. Earlier reports do not gain the new field filter retroactively.
 
+## Full-field fuel replay
+
+Run `.venv/bin/python fuel_tracks.py matches/2026cagle_qm12b --out runs/2026cagle_qm12b_balls`.
+Supply `--ocr path/to/lovat.json` if the raw overlay counter file is elsewhere.
+The app uses a separate _balls directory and preserves previous _fuel exports.
+Replay requires video.mp4 at its original relative path. The app does not
+enable this stage by default in tournament runs.
+
+The tracker samples at 30 Hz across the field-camera band, y=142 through
+849 in a normalized 1920 × 1080 image. For touching yellow regions it finds
+separated distance-transform peaks. Field calibration bounds floor candidates.
+Camera shifts are compensated during matching and reversed for display.
+Minimum-cost one-to-one assignment balances motion prediction, size and
+skips. A track needs three sightings. Misses are tolerated for two frames.
+Mutually unique floor fragments can reconnect across up to 15 sample steps
+for nearly stationary endpoints and six for moving endpoints. No unseen
+coordinates are drawn. Counts include false positives and miss hidden or
+inseparable balls. IDs identify fragments and can change at crossings.
+
+In flights.json, tracks[].spans stores inclusive [first, last, x, y] intervals
+of identical measured pixels. Frames start at zero at auto start. Flights
+reference track IDs and contain fitted arc samples, possible hub approaches
+and nullable launch records. The gates in hubs are in stabilized pixels.
+Add the per-frame shifts for the overlay. Early rising arcs are extrapolated
+up to 11 samples back toward the upper parts of detected robot boxes.
+Low-quality fits, competing candidates, opposite-alliance approaches and
+missing evidence leave the source unresolved. Retry folders must match
+source, auto offset and both rosters. Only direct robot detections are used.
+These are association hypotheses, especially if a robot was missed.
+
+Counter files need a matching broadcast ID. For each alliance use consecutive
+readable fuel counter changes no more than four seconds apart. Skip decreases,
+recoveries below a prior peak and changes above 20 fuel/s. Allow two seconds
+between approach and count. Divide each accepted increase equally across
+approaches in its interval, capped at one per track approach. Credit only
+linked launches. Leave excess counter increases and shares without a source
+unresolved. Missing intervals are excluded. This is bookkeeping and cannot
+confirm individual scores. No scout reports or learned scoring model enter it.
+
+| Glendale full match | Median candidates per frame | Flight segments | Approaches | Possible robot links on approaches | Estimated linked / covered fuel |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| QM12b | 213 | 986 | 658 | 215 | 80.8 / 464 |
+| QM42 | 180 | 609 | 369 | 117 | 38.8 / 396 |
+
+Both tests covered 4,890 samples from the original broadcast. The QM12b
+counter file came from a separate OCR run on the same video. QM42 used
+the matching retry's detections and counters. Reconnection joined 6,359
+and 5,252 fragments respectively. There is no individual fuel answer key.
+These quantities measure output and coverage only. Tests exercise touching
+balls, stationary and rolling tracks, camera shifts, crossing arcs, missing
+frames, source ambiguity and counter corrections.
+
 ## Airborne fuel replay
+
+Historical flight-only baseline from commit 9359818 follows. Use the
+full-field command above for current results.
 
 Run `.venv/bin/python fuel_tracks.py matches/2026cagle_qm12b --out runs/2026cagle_qm12b_fuel`
 from an installation with match.json, calibration.json and video.mp4. The

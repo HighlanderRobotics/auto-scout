@@ -9,25 +9,63 @@ h1,h2,p{margin:0}h1{font-size:26px;letter-spacing:-.6px}h2{font-size:15px}small,
 button,select{font:inherit;border:1px solid #42546d;border-radius:7px;background:#1a2c44;color:inherit;cursor:pointer;padding:6px 11px}
 button:hover{border-color:#80e2c5}#play{background:#7ce6c9;color:#102337;width:76px;font-weight:650}input{accent-color:#7ce6c9}#seek{flex:1;min-width:140px}
 #bars{height:80px;cursor:pointer}#clock{font-variant-numeric:tabular-nums}#stats{font-size:15px;color:#ffdb72}#controls{margin:12px 0 0}.blue{color:#77c1ff}.red{color:#ff908d}
+.totals{display:flex;gap:20px;flex-wrap:wrap;margin:10px 0}.totals>div{flex:1;min-width:240px}#overlay{pointer-events:auto;cursor:crosshair}#focus{color:#82f5cf}.totals button{margin:5px 5px 0 0;font-size:13px}#status{color:#ffca74}
 </style>
 <main>
 <header class="row"><div><small>AUTO SCOUT &nbsp; / &nbsp; EXPERIMENTAL</small><h1 id="title">Fuel tracking</h1></div><a href="flights.json" download>Download coordinates</a></header>
 <section>
-<div class="row" style="margin-bottom:10px"><strong id="stats"></strong><label><input id="show" type="checkbox" checked> Show paths</label><label><input id="ids" type="checkbox"> Track IDs</label><label><input id="near" type="checkbox"> Hub approaches only</label></div>
+<div class="row" style="margin-bottom:10px"><strong id="stats"></strong><label><input id="show" type="checkbox" checked> Show paths</label><label><input id="ids" type="checkbox"> Track IDs</label><select id="layer" aria-label="Ball layer"><option value="all">Full field</option><option value="moving">Moving balls</option><option value="air">Flights</option><option value="near">Hub approaches</option><option value="source">Possible launchers</option></select></div>
 <div class="stage"><video muted playsinline preload="auto"></video><canvas id="overlay" width="1920" height="1080"></canvas></div>
 <div class="row" id="controls"><button id="play">Play</button><button id="back" aria-label="Previous sample">−1</button><button id="next" aria-label="Next sample">+1</button><span id="clock"></span><input id="seek" type="range" min="0" step="1" aria-label="Match time">
 <select id="rate" aria-label="Speed"><option value=".25">0.25×</option><option selected value=".5">0.5×</option><option value="1">1×</option><option value="2">2×</option></select></div>
-<p id="status"></p></section>
+<p id="status"></p><div class="row"><span id="focus">Select a ball to follow its track.</span><button id="clear">Clear selection</button></div></section>
+<section><h2>Possible launch sources</h2><div id="summary" class="totals"></div>
+<p id="method"></p><p>Choose a team to jump to its next candidate launch. A box marks the nearby tracked robot. Competing or unclear origins stay unassigned.</p></section>
 <section><div class="row"><h2>Descending tracks near each hub</h2><div><span class="blue" id="blue"></span> &nbsp; <span id="red" class="red"></span></div><button id="peak">Jump to busiest second</button></div>
 <canvas id="bars" width="1304" height="80" aria-label="Approaches per second"></canvas>
-<p>Select the chart to seek. Each ring follows a yellow object with a curved flight path. Dashed gates mark approximate hub locations. Tracks can split or merge in traffic. Approaches include misses and do not establish scores or shooter identity.</p></section>
+<p>Select the chart to seek. Mint rings show field candidates. Brighter trails follow curved flights. Only observed positions are drawn. Dashed gates mark approximate hub locations. Tracks can split or merge in traffic. Approaches include misses and do not establish scores or shooter identity.</p></section>
 </main>
+<script id="tracking" type="application/json">__FLIGHTS__</script>
 <script>
-const data=__FLIGHTS__, $=id=>document.getElementById(id), video=document.querySelector('video');
+const data=JSON.parse(document.getElementById("tracking").textContent), $=id=>document.getElementById(id), video=document.querySelector('video');
 const colors={blue:'#72c6ff',red:'#ff8985'}, ctx=$('overlay').getContext('2d'), chart=$('bars').getContext('2d');
 const seconds=Math.ceil(data.frames/data.fps), bins={blue:Array(seconds).fill(0),red:Array(seconds).fill(0)};
 $('title').textContent=data.title+' · Fuel tracking';
-$('stats').textContent=data.flights.length+' candidate flight tracks';
+const samples=Array.from({length:data.frames},()=>[]), arcing=Array.from({length:data.frames},()=>[]);
+const byId=new Map(), visible=[];
+let selected=null;
+for(const tr of data.tracks){
+ byId.set(tr.id,tr);
+ for(let j=0;j<tr.spans.length;j++){
+  const [a,b]=tr.spans[j];
+  for(let i=a;i<=b;i++)samples[i].push(tr.id,j)
+ }
+}
+for(const f of data.flights){
+ for(let i=f.start;i<=f.end;i++)arcing[i].push(f);
+}
+for(const side of ['blue','red']){
+ const panel=document.createElement('div'),title=document.createElement('strong'),row=data.fuel?.[side];
+ title.className=side;title.textContent=side.toUpperCase()+(row?' · '+row.covered_fuel+' fuel covered · '+row.unresolved.toFixed(1)+' unresolved':'');
+ panel.append(title,document.createElement('br'));
+ for(const [team,color] of Object.entries(data.roster)){
+  if(side!==color)continue;
+  const list=data.flights.filter(f=>f.launch?.team===team&&f.side===side),b=document.createElement('button');
+  b.textContent=team+' · '+list.length+' approaches'+(row?' · ~'+(row.teams[team]||0).toFixed(1)+' fuel':'');
+  b.disabled=!list.length;
+  b.onclick=()=>{const f=list.find(x=>x.start>frame()+data.fps)||list[0];selected=f.track;$('layer').value='all';video.pause();jump(f.launch.robot_frame)};
+  panel.append(b)
+ }
+ $('summary').append(panel)
+}
+$('method').textContent=(data.robot_source?'':'No robot tracks available. ')+(data.fuel?'Estimates divide eligible scoreboard increases among nearby approaches with a two-second delay, capped at one per approach. Unresolved fuel includes unmatched and ambiguous launches. Gaps in counter coverage are excluded.':'No matching fuel counters available. No points assigned.');
+$('clear').onclick=()=>{selected=null;draw()};
+$('overlay').onclick=e=>{
+ const rect=e.target.getBoundingClientRect(),x=e.offsetX*1920/rect.width,y=e.offsetY*1080/rect.height;
+ let limit=26;selected=null;
+ for(const [id,u,v] of visible){const d=Math.hypot(x-u,y-v);if(d<limit){limit=d;selected=id}}
+ draw()
+};
 $('seek').max=data.frames-1;
 for(const f of data.flights)if(f.side)bins[f.side][Math.floor(f.approach/data.fps)]++;
 for(const side of Object.keys(colors))$(side).textContent=side.toUpperCase()+'  '+bins[side].reduce((a,b)=>a+b,0);
@@ -36,20 +74,44 @@ function frame(){return Math.max(0,Math.min(data.frames-1,Math.round((video.curr
 function jump(i){video.currentTime=data.start+Math.max(0,Math.min(i,data.frames-1))/data.fps;draw()}
 function draw(){
  const i=frame();$('seek').value=i;$('clock').textContent=(i/data.fps).toFixed(2)+' s';
- ctx.clearRect(0,0,1920,1080);
+ ctx.clearRect(0,0,1920,1080);visible.length=0;
+ const mode=$('layer').value,air=new Map(arcing[i].map(f=>[f.track,f])),[dx,dy]=data.shifts[i];
+ $('stats').textContent=samples[i].length/2+' visible candidates · '+data.flights.length+' flight segments in match';
+ const focus=byId.get(selected);
+ $('focus').textContent=focus?'Track '+selected+' · '+(focus.spans[0][0]/data.fps).toFixed(2)+'–'+(focus.spans.at(-1)[1]/data.fps).toFixed(2)+' s':'Select a ball to follow its track.';
  if($('show').checked){
  ctx.lineWidth=3;ctx.setLineDash([8,8]);
- for(const [side,[x,y,r]] of Object.entries(data.hubs)){ctx.strokeStyle=colors[side];ctx.strokeRect(x-r,y-45,2*r,80)}
- ctx.setLineDash([]);ctx.font='bold 19px system-ui';
- data.flights.forEach((f,id)=>{
- if(i<f.start||i>f.end||($('near').checked&&!f.side))return;
- ctx.strokeStyle=colors[f.side]||'#83ffcf';ctx.fillStyle=ctx.strokeStyle;
- ctx.beginPath();let last;
- for(const p of f.points){if(p[0]>i)break;if(p[0]<i-12)continue;
- if(!last||p[0]>last[0]+1)ctx.moveTo(p[1],p[2]);else ctx.lineTo(p[1],p[2]);last=p}
- ctx.stroke();
- if(last&&last[0]===i){ctx.beginPath();ctx.arc(last[1],last[2],13,0,Math.PI*2);ctx.stroke();if($('ids').checked)ctx.fillText(id+1,last[1]+15,last[2])}
- })}
+ for(const [side,[x,y,r]] of Object.entries(data.hubs)){ctx.strokeStyle=colors[side];ctx.strokeRect(x+dx-r,y+dy-45,2*r,80)}
+ ctx.setLineDash([]);ctx.font='bold 17px system-ui';
+ for(let k=0;k<samples[i].length;k+=2){
+  const id=samples[i][k],j=samples[i][k+1],tr=byId.get(id),f=air.get(id),spans=tr.spans;
+  const [, ,x,y]=spans[j];
+  let from=j;while(from>0&&spans[from-1][1]>=i-10)from--;
+  const moving=Math.hypot(x-spans[from][2],y-spans[from][3])>=6;
+  if(id!==selected&&((mode==='moving'&&!moving)||(mode==='air'&&!f)||(mode==='near'&&!f?.side)||(mode==='source'&&!f?.launch)))continue;
+  visible.push([id,x,y]);
+  ctx.globalAlpha=selected&&id!==selected ? .14 : 1;
+  ctx.strokeStyle=id===selected?'#ffffff':colors[f?.side]||(f?'#ffdb72':'#83ffcf');
+  ctx.fillStyle=ctx.strokeStyle;ctx.lineWidth=f||id===selected?3:1.6;
+  if(moving){
+   ctx.beginPath();
+   for(let c=from;c<=j;c++){
+    const [a,,u,v]=spans[c];
+    if(c===from||a>spans[c-1][1]+1)ctx.moveTo(u,v);else ctx.lineTo(u,v)
+   }
+   ctx.stroke()
+  }
+  ctx.beginPath();ctx.arc(x,y,id===selected?17:f?13:9,0,Math.PI*2);ctx.stroke();
+  if($('ids').checked||id===selected)ctx.fillText(id,x+11,y-7)
+ }
+ ctx.globalAlpha=1;
+ for(const f of data.flights){
+  if(!f.launch||Math.abs(i-f.launch.robot_frame)>3||(selected&&f.track!==selected))continue;
+  if(mode==='near'&&!f.side)continue;
+  const [x,y,r,b]=f.launch.box;ctx.strokeStyle=colors[data.roster[f.launch.team]];ctx.lineWidth=3;
+  ctx.strokeRect(x,y,r-x,b-y);ctx.fillStyle='white';ctx.fillText(f.launch.team+' ?',x,y-5)
+ }
+ }
  chart.clearRect(0,0,1304,80);const w=1304/seconds,h=33/Math.max(1,...bins.blue,...bins.red);
  for(const side of Object.keys(colors)){chart.fillStyle=colors[side];bins[side].forEach((v,j)=>chart.fillRect(j*w,40,w-2,v*h*(side==='blue'?-1:1)))}
  chart.fillStyle='#abbace';chart.fillRect(0,39,1304,1);chart.fillStyle='white';chart.fillRect(1304*i/data.frames,0,2,80)
@@ -60,7 +122,7 @@ video.onerror=()=>{$('status').textContent='Original video unavailable. Keep the
 video.onseeked=draw;video.onplay=()=>{$('play').textContent='Pause';animate()};video.onpause=()=>{$('play').textContent='Play';draw()};
 $('play').onclick=()=>{if(video.paused){if(frame()>=data.frames-1)jump(0);video.play()}else video.pause()};
 $('seek').oninput=()=>jump(Number($('seek').value));$('rate').onchange=()=>video.playbackRate=Number($('rate').value);
-for(const id of ['show','near','ids'])$(id).onchange=draw;
+for(const id of ['show','layer','ids'])$(id).onchange=draw;
 for(const [id,step] of [['back',-1],['next',1]])$(id).onclick=()=>{video.pause();jump(frame()+step)};
 $('peak').onclick=()=>jump((peak-1)*data.fps);$('bars').onclick=e=>jump(e.offsetX/$('bars').clientWidth*seconds*data.fps);
 video.src=data.video;draw()
