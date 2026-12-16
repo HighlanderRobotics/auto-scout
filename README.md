@@ -42,6 +42,13 @@ closely that team repeated the route. Select a pattern to compare only those
 matches. A star marks its representative recording. **Review** shows paths
 that lack reliable coverage. Select a match to see the reason.
 
+Select a timestamped action to see its location. Near and far refer to the
+camera. The driver view rotates both alliances to a common frame. **Same
+sequence across event** compares usable paths from any team with matching
+steps regardless of timing. **Shoot?** flags possible scoring after a stop,
+using only alliance scoreboard changes. Another robot may have scored.
+Use **Full replay** for teleop and **JSON** for the reconstructed coordinates.
+
 The library reads completed reports named with 2026 TBA match keys, including
 retry folders, without reprocessing video. For a standalone viewer, CSV and
 JSON with normalized positions, run
@@ -188,8 +195,11 @@ For the 2D autonomous map with these names (all six teams; the old map showed fo
 before drawing the map: Einstein 595 -> 644 correct boxes, still 0 wrong.
 Field positions use a seven-landmark camera calibration matched to the REBUILT manual field sizes
 (check image: `docs/images/einstein_calibration_v2.jpg`).
-Turn on **Guess hidden path** next to Smoothing to see a dotted best guess of where a robot went while it
-was out of sight (display only).
+For team maps, switch **Hidden paths** between terrain estimates and observed
+positions. Dashed lines and hollow markers show feasible movement through
+trenches, across bumps and around hubs and towers between sightings at most
+five seconds apart. The app rebuilds saved team maps on demand. Previously
+exported files stay unchanged. See [validation results](DETAILS.md#terrain-reconstruction).
 
 Details, commands for a new match, and all scores: [DETAILS.md](DETAILS.md#consistent-team-identity-2026-12-12).
 

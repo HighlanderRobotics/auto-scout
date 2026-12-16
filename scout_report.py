@@ -149,7 +149,7 @@ def score_at(timeline, video_t):
     return (best["blue_score"], best["red_score"]) if best else (None, None)
 
 
-def robot_report(team, alliance, points, fps):
+def robot_report(team, alliance, points, fps, timeline=None):
     auto = [p for p in points if p["t"] < AUTO_END]
     start = next((p for p in auto if p["t"] <= 2.0), None)
     cross = crossings(points, alliance)
@@ -179,9 +179,9 @@ def robot_report(team, alliance, points, fps):
                         "note": "Positions from video; CROSS only. Scoring, intake, defense and climbs are not measured."}
     r["path"] = [[round(p["t"], 1), round(p["x"] / L * 100, 2), round(p["y"] / W * 100, 2)] for p in points]
     from auto_routes import classify
-    route = classify(r)
+    route = classify(r, timeline)
     r["auto"]["standardized"] = {key: route[key] for key in
-                                  ("start", "route", "exit_lane", "trips", "returns", "issues")}
+                                  ("start", "route", "exit_lane", "trips", "returns", "issues", "sequence", "standard_sequence", "actions")}
     return r
 
 
@@ -193,7 +193,7 @@ def build(cfg, run, calibration, timeline_path=None):
     auto_b, auto_r = score_at(timeline, t0 + TELEOP_START)
     final_b, final_r = score_at(timeline, t0 + MATCH_END + 5)
     from defense import estimate
-    robots = [robot_report(t, cfg["alliance"][t], pts[t], cfg["fps"]) for t in cfg["teams"]]
+    robots = [robot_report(t, cfg["alliance"][t], pts[t], cfg["fps"], timeline) for t in cfg["teams"]]
     pressure = estimate(robots)
     for robot in robots:
         robot["possible_defense"] = pressure[robot["team"]]
@@ -292,6 +292,7 @@ def render_html(report, out, map_link=None):
         cards.append(f"""<section class="robot {r['alliance']}"><header><span class="dot" style="background:{col}"></span><h2>{html.escape(r['team'])}</h2>
 <span class="tag">{r['alliance']}</span></header><canvas data-team="{html.escape(r['team'])}" width="520" height="260"></canvas>
 <h3>Auto <small>seen {pct(a['visible'])} of the time</small></h3>
+<p>{html.escape(route.get("sequence", ""))}</p><small>Near and far follow the camera. Shoot? indicates possible alliance scoring during a stop.</small>
 <dl><dt>Auto path</dt><dd>{html.escape(category)}</dd><dt>Started</dt><dd>{html.escape(start)}</dd><dt>Left alliance zone</dt><dd>{yes(a['left_alliance_zone'])}</dd>
 <dt>Reached center line</dt><dd>{yes(a['reached_center_line'])}</dd><dt>Drove</dt><dd>{a['distance_ft']} ft seen</dd></dl>
 <ul class="cross">{cross}</ul>

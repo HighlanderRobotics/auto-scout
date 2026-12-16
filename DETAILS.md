@@ -776,14 +776,25 @@ after this change also store auto.standardized on each robot.
 The 100 samples cover [0,20) seconds at 5 Hz. Positions are inches from the
 team's wall and driver-left rail. Red coordinates rotate by 180 degrees.
 An isolated spike is dropped when both jumps exceed 50 inches and the two
-neighbors are at most 60 inches apart. Straight interpolation spans at most
-0.6 seconds and 250 inches per second. Longer gaps remain blank.
+neighbors are at most 60 inches apart. The terrain planner fills feasible
+bounded gaps. Estimated ticks never increase coverage or pairwise overlap.
+The displayed path breaks at unsupported gaps and when a straight segment
+between resampled estimates would cut an obstacle.
 
 The opening lane uses at least two plausible samples in the first second.
 Three consecutive samples beyond the neutral edge of the hub plus six inches
 count as a neutral visit. Three back inside the alliance zone count as a
-return. A missing exit lane stays unknown. Classifications describe observed
-motion only. They cannot establish intake, scoring, climb or breakdown intent.
+return. A missing exit lane stays unknown. The camera sequence names crossings
+by near/far. The standard sequence uses driver left/right for comparisons.
+Each crossing requires sightings on both sides of a 24-inch band centered
+on the hub line. Tildes indicate estimated crossings. Dip means a sustained
+neutral visit. Depot means visiting within 52 inches of the wall and within
+36 inches of the depot centerline. Neither establishes intake. Shoot? needs
+arrival from over 40 inches away, five measured samples within a 24-inch
+spread at home away from the depot and tower, and an alliance score rise
+within two seconds supported by adjacent overlay readings in timeline.json.
+No individual points are assigned. Partners or penalties can cause false
+positives. Stationary preloads and shooting on the move may be missed.
 
 Grouping requires at least 60 original samples, a usable start and finish,
 no gap beyond three seconds, no remaining short implausible jumps and no
@@ -794,11 +805,43 @@ type and have at least 50 shared ticks, median offset at most 48 inches and
 the group. Pattern numbers are local to the team, sorted by frequency, and
 can change as more matches arrive.
 
-Glendale replay used 73 older reports with 438 robot appearances. 141 passed
-the grouping checks. Of 75 groups, 24 contain multiple matches across 20 teams.
-The remaining 297 appearances need review, including 63 with no auto path.
+Glendale replay used 73 older reports with 438 robot appearances. 140 passed
+the grouping checks. Of 74 groups, 24 contain multiple matches across 20 teams.
+The remaining 298 appearances need review, including 63 with no auto path.
 This sample favors visible home-zone routes and does not validate the identity
 of the robots. Earlier reports do not gain the new field filter retroactively.
+
+## Terrain reconstruction
+
+New named maps and /runs/<map>/terrain.html or terrain.json use terrain.py.
+Saved paths stay on disk unchanged when opening a replay. The model uses
+the [2026 field diagram](https://firstfrc.blob.core.windows.net/frc2026/Manual/2026GameManual.pdf#page=21)
+with approximate rectangular obstacles, 15 inches of robot clearance and
+a 180 in/s speed limit. Bump distance costs 1.35 times flat travel. A blocked
+chord triggers a search around hub and tower corners, with a preference for
+matching entry and exit headings. These are modeling assumptions. Other
+robots, robot height and exact dynamics are unknown. The result is retrospective
+and needs two sightings at most five seconds apart. Each inserted point
+carries estimated, method, gap_s and source_ids. The output includes detour
+vertices in addition to regular samples. Positions before the first sighting
+and after the last remain unknown.
+
+Run `.venv/bin/python evaluate_terrain.py --event 2026cagle` to mask complete
+5 Hz intervals from saved team maps. The check uses the middle sample
+(0.4 s for the one-second interval), through the first 159 s. It excludes
+previously marked estimates. All 73 Glendale replays passed obstacle checks
+for segments involving inserted samples, including 1,350 detour points.
+
+| Gap | Accepted / eligible | Median error | 90th percentile |
+| --- | --- | --- | --- |
+| 1 s | 35,546 / 38,743 | 4.5 in | 17.1 in |
+| 2 s | 15,188 / 16,588 | 9.8 in | 41.0 in |
+| 4 s | 5,625 / 6,197 | 15.8 in | 70.1 in |
+
+These errors measure agreement with existing tracks on visible stretches.
+True occlusions may be harder. Tracking errors, including identity swaps
+and earlier tracker repairs, remain possible. The test does not measure shot
+accuracy or validate individual defense assignments.
 
 ## Field filter
 
@@ -1691,7 +1734,7 @@ jumped from 4414 onto 2046 (1 wrong). 2046's trip under the near blue trench at 
 1.9 s now draw through the trench instead of over the bump. Robots behind a hub are still hidden from
 this camera, so which far lane they took stays a guess.
 
-**Guess hidden path: Off / On** (next to Smoothing) draws a best guess of where a robot drove while
+For legacy maps without terrain reconstruction, **Guess hidden path: Off / On** (next to Smoothing) draws a best guess of where a robot drove while
 it was out of sight, between its last sighting and its reappearance. It is a cubic Hermite curve
 that leaves along the robot's heading over its last 0.6 s and arrives along its heading over its
 first 0.6 s after reappearing; speeds are capped at 40 field units/s, tangents at the larger of the
