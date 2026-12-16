@@ -1,0 +1,5 @@
+# CPU PyTorch and torchvision come from the CPU wheel index in the workflow.
+-r requirements.txt
+-r requirements-ocr.txt
+lap>=0.5.12
+scipy
