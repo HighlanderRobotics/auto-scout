@@ -220,11 +220,13 @@ function renderScouts() {
       <div class="teams-line"><span class="b">${(m.blue || []).map(esc).join(' · ')}</span> &nbsp;vs&nbsp; <span class="r">${(m.red || []).map(esc).join(' · ')}</span></div>
       <span class="pill ${job ? 'running' : m.status === 'done' ? 'done' : 'queued'}">${job ? 'working…' : esc(statusWords[m.status] || m.status)}</span>
       <div class="row-actions">${m.report ? '<button class="primary" data-a="report">Open report</button>' : ''}${m.map ? '<button class="ghost" data-a="map">Path map</button>' : ''}
-      ${m.fuel ? '<button class="ghost" data-a="replay">Fuel replay</button>' : m.can_track_fuel && !job ? '<button class="ghost" data-a="fuel">Track fuel · beta</button>' : ''}
+      ${m.legacy_fuel && !m.fuel ? '<button class="ghost" data-a="legacy">Air replay</button>' : ''}
+      ${m.fuel ? '<button class="ghost" data-a="replay">Fuel replay</button>' : m.can_track_fuel && !job ? '<button class="ghost" data-a="fuel">Track fuel · full field</button>' : ''}
       ${!m.report && !job ? '<button class="ghost" data-a="setup">Continue setup</button>' : ''}${job ? '<button class="ghost" data-a="job">Progress</button>' : ''}</div>`;
     el.onclick = async e => {
       const a = e.target.closest('[data-a]')?.dataset.a || (m.report ? 'report' : job ? 'job' : 'setup');
       if (a === 'report') openPage(m.title || m.name, `/runs/${encodeURIComponent(m.report)}/report.html`);
+      else if (a === 'legacy') openPage(m.title || m.name, `/runs/${encodeURIComponent(m.legacy_fuel)}/index.html`);
       else if (a === 'replay') openPage(m.title || m.name, `/runs/${encodeURIComponent(m.fuel)}/index.html`);
       else if (a === 'fuel') {
         try {

@@ -47,17 +47,17 @@ class FlightTests(unittest.TestCase):
             root = Path(d).resolve()
             match = root/'matches'/'q1'
             match.mkdir(parents=True)
-            out = root/'runs'/'q1_fuel'
+            out = root/'runs'/'q1_balls'
             with patch.multiple(app,ROOT=root,RUNS=root/'runs',MATCHES=root/'matches'):
                 with self.assertRaises(ValueError):
                     app.plan_fuel("q1")
                 (match/'video.mp4').touch()
                 (match/'calibration.json').write_text('{}')
                 (match/'match.json').write_text(json.dumps(dict(title='</script>',auto_start=0)))
-                self.assertEqual(app.plan_fuel("q1").meta['fuel'],'q1_fuel')
+                self.assertEqual(app.plan_fuel("q1").meta['fuel'],'q1_balls')
                 publish(dict(flights=[]),match,out)
                 self.assertEqual(json.loads((out/'flights.json').read_text())['video'],'../../matches/q1/video.mp4')
                 self.assertNotIn('"</script>"',(out/'index.html').read_text())
-                self.assertEqual(app.list_scouts()[0]['fuel'],'q1_fuel')
+                self.assertEqual(app.list_scouts()[0]['fuel'],'q1_balls')
                 with self.assertRaises(ValueError):
                     app.plan_fuel("q1")

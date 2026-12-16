@@ -1,4 +1,4 @@
-"""Track airborne yellow fuel in calibrated 2026 wide shots. No score attribution."""
+"""Track visible fuel across a calibrated 2026 wide shot. Launch and score links are estimates."""
 import argparse
 import json
 import math
@@ -15,9 +15,11 @@ from scipy.optimize import linear_sum_assignment
 from auto_paths import load_calibration
 from field_calibration import HUB_FACE, HUB, L
 from scout_match import ffmpeg
+import field_fuel as field
+from fuel_links import enrich
 
 FPS = 30
-TOP = 142
+TOP = field.TOP
 GRAVITY = 1.05  # approximate vertical acceleration in 1080p pixels per sample squared
 
 
@@ -133,7 +135,7 @@ def frames(video,start,duration,bottom):
                 raise ValueError("Incomplete video frame")
             if n%300==0:
                 print(f"Fuel tracking {n/FPS:.0f} / {duration:g} s",flush=True)
-            yield candidates(np.frombuffer(buf,np.uint8).reshape(-1,1920,3))
+            yield field.detect(np.frombuffer(buf,np.uint8).reshape(-1,1920,3))
             n += 1
         if proc.wait() or n<.97*duration*FPS:
             raise ValueError("Could not decode the requested match interval.")
@@ -155,6 +157,7 @@ def publish(data,match,out):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("match",type=Path)
+    p.add_argument("--ocr", type=Path, help="Optional fuel counter file with matching broadcast ID")
     p.add_argument("--duration",type=float,default=163)
     p.add_argument("--out",type=Path,required=True)
     args = p.parse_args()
@@ -166,8 +169,14 @@ def main():
         p.error("Use a prepared match with its original video and a duration of 1–165 seconds.")
     hubs,bottom = geometry(args.match/"calibration.json")
     print(hubs,bottom,flush=True)
-    count,flights = track(frames(video,start,args.duration,bottom),hubs,bottom)
-    data = dict(fps=FPS,start=start,frames=count,hubs=hubs,flights=flights)
+    cv2.setNumThreads(1)
+    cal,matrix = load_calibration(args.match/"calibration.json")
+    data = field.analyze(frames(video,start,args.duration,field.BOTTOM), cal, matrix, hubs, bottom,
+                         FPS,meta.get("fps",5),args.duration,flight)
+    data["start"] = start
+    field.reconnect(data)
+    enrich(data,args.match,args.ocr)
+    flights = data["flights"]
     publish(data,args.match,args.out)
     print(len(flights),"flights",sum(f["side"] is not None for f in flights),"approaches",
           round(time.monotonic()-started,1),"seconds",flush=True)

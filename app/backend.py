@@ -402,10 +402,12 @@ def list_scouts():
             continue
         report = RUNS / f"{d.name}_scout" / "report.html"
         mp = RUNS / f"{d.name}_map" / "animation.html"
-        fuel = RUNS / f"{d.name}_fuel" / "index.html"
+        fuel = RUNS / f"{d.name}_balls" / "index.html"
+        legacy = RUNS / f"{d.name}_fuel" / "index.html"
         out.append({"name": d.name, "title": meta.get("title"), "status": "done" if report.is_file() else meta.get("status"),
                     "blue": meta.get("blue"), "red": meta.get("red"), "auto_start": meta.get("auto_start"),
                     "fuel": fuel.parent.name if fuel.is_file() else None,
+                    "legacy_fuel": legacy.parent.name if legacy.is_file() else None,
                     "can_track_fuel": (d/"video.mp4").is_file() and (d/"calibration.json").is_file()
                                       and isinstance(meta.get("auto_start"), (int,float)),
                     "report": f"{d.name}_scout" if report.is_file() else None, "map": f"{d.name}_map" if mp.is_file() else None,
@@ -419,10 +421,10 @@ def plan_fuel(name):
     if not ((folder/"video.mp4").is_file() and (folder/"calibration.json").is_file()
             and isinstance(meta.get("auto_start"), (int,float))):
         raise ValueError("Fuel tracking needs the original match video, auto start and field calibration.")
-    out = RUNS / f"{name}_fuel"
+    out = RUNS / f"{name}_balls"
     if (out/"index.html").exists():
         raise ValueError("This match already has a fuel replay.")
-    step = ("Track airborne fuel", [python(), "-u", "fuel_tracks.py", rel(folder), "--out", rel_new(out)])
+    step = ("Track fuel across the field", [python(), "-u", "fuel_tracks.py", rel(folder), "--out", rel_new(out)])
     return Job(name, [step], dict(kind="fuel", scout=name, fuel=out.name))
 
 
