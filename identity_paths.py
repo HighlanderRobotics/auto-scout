@@ -16,7 +16,7 @@ from camera_shift import frame_matrix
 
 from auto_paths import field_position, load_calibration, render_animation
 from consistent_ids import load_match
-from path_stitching import fill_short_gaps
+from terrain import upgrade
 
 
 # Distinct colors within each alliance (blue shades for blue, warm shades for red).
@@ -55,6 +55,8 @@ def build(cfg, predictions, calibration_path, start, duration, source, center_of
             robots.append({"id": identifier, "box": r["box"], "confidence": r.get("detector_confidence", 1.0), "field": field})
             if not named:
                 unknown_ids.add(identifier)
+            elif not r.get("visible", True):
+                continue
             elif field is None:
                 out_of_field += 1
             else:
@@ -69,8 +71,8 @@ def build(cfg, predictions, calibration_path, start, duration, source, center_of
         side = cfg["alliance"][team]
         tracks.append({"id": team, "team": team, "color": list(PALETTE[side][cfg[side].index(team)]),
                        "source_ids": sorted({p["source_id"] for p in pts}),
-                       "points": fill_short_gaps(pts, cfg["fps"])})
-    return {
+                       "points": pts})
+    return upgrade({
         "title": (f"Autonomous robot paths with consistent team names ({cfg.get('name', 'match')})" if duration <= AUTO_S + 1
                   else f"Robot paths with consistent team names ({cfg.get('name', 'match')})"),
         "duration": duration, "auto_duration": min(AUTO_S, duration), "fps": cfg["fps"], "auto_start_s": start, "source": str(source),
@@ -83,7 +85,7 @@ def build(cfg, predictions, calibration_path, start, duration, source, center_of
                     "estimated_path_points": sum(bool(p.get("estimated")) for t in tracks for p in t["points"])},
         "limitations": ["Field positions use a seven-landmark hand-picked camera calibration (about 1-6 in fit error); robot centers are estimated 15 in behind the near bumper edge.",
                         "Robots the detector never boxed have no points; boxes over two robots stay unnamed."],
-    }
+    })
 
 
 def main():

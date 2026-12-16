@@ -10,6 +10,9 @@ from statistics import median
 
 from field_calibration import L, W, HUB, HUB_FACE, BUMP_FAR_Y, BUMP_NEAR_Y
 
+from terrain import plan, interpolate, clear
+from auto_actions import describe
+
 TICKS = 100
 HZ = 5
 LANES = ("Left trench", "Left bump", "Hub", "Right bump", "Right trench")
@@ -36,24 +39,31 @@ def normalize(robot):
         if a and b and math.dist(a,b) <= 60 and min(math.dist(a,point), math.dist(b,point)) > 50:
             del samples[i]
     grid = [None] * TICKS
-    prev = None
+    inferred = set()
     jumps = 0
-    for i in sorted(samples):
+    ticks = sorted(samples)
+    for i in ticks:
         grid[i] = samples[i]
-        if prev is not None and i-prev <= 3:
-            a, b = samples[prev], samples[i]
-            if math.dist(a,b) > 50*(i-prev):
-                jumps += 1
-            else:
-                for j in range(prev+1, i):
-                    grid[j] = tuple(round(x+(y-x)*(j-prev)/(i-prev), 1) for x,y in zip(a,b))
-        prev = i
-    return grid, len(samples), jumps
+    for prev,i in zip(ticks,ticks[1:]):
+        a,b = samples[prev],samples[i]
+        if i-prev<=3 and math.dist(a,b)>50*(i-prev):
+            jumps += 1
+        if i-prev>1:
+            path = plan(a,b,(i-prev)/HZ,samples.get(prev-1),samples.get(i+1))
+            if path:
+                for j in range(prev+1,i):
+                    grid[j] = interpolate(path,(j-prev)/(i-prev))
+                    inferred.add(j)
+    return grid, ticks, jumps, inferred
 
 
-def classify(robot):
-    grid, observed, jumps = normalize(robot)
-    starts = [p for i,p in enumerate(grid[:6]) if p and abs(p[0]-(HUB_FACE-15)) <= 55+20*i]
+def classify(robot, timeline=None):
+    grid, gaps, jumps, inferred = normalize(robot)
+    observed = len(gaps)
+    actions = describe(grid,inferred,robot["alliance"],timeline,lane,HZ)
+    breaks = [i for i in range(1,TICKS) if grid[i] and grid[i-1] and
+              (i in inferred or i-1 in inferred) and not clear(grid[i-1],grid[i])]
+    starts = [p for i,p in enumerate(grid[:6]) if i not in inferred and p and abs(p[0]-(HUB_FACE-15)) <= 55+20*i]
     start = lane(median(p[1] for p in starts[:3])) if len(starts) >= 2 else "Unknown"
     # Require 3 consecutive samples clear of the hub before changing zones.
     state = None
@@ -61,7 +71,7 @@ def classify(robot):
     exit_lane = None
     for i in range(2, TICKS):
         block = grid[i-2:i+1]
-        if not all(block):
+        if not all(block) or all(k in inferred for k in range(i-2,i+1)):
             continue
         if min(p[0] for p in block) > HUB_FACE + HUB + 6 and state != "neutral":
             visits += 1
@@ -80,14 +90,13 @@ def classify(robot):
             returns += int(state == "neutral")
             state = "home"
     pts = [p for p in grid if p]
-    gaps = [i for i,p in enumerate(grid) if p]
     gap = max(b-a-1 for a,b in zip([-1]+gaps, gaps+[TICKS]))
     issues = []
     if observed < 60:
         issues.append("Less than 60% observed")
     if start == "Unknown":
         issues.append("Opening unclear")
-    if not any(grid[-8:]):
+    if not gaps or gaps[-1] < TICKS-8:
         issues.append("Finish missing")
     if gap > 15:
         issues.append("Gap over 3 s")
@@ -111,6 +120,9 @@ def classify(robot):
         kind = "Home side"
     return dict(team=robot["team"], alliance=robot["alliance"], start=start, route=kind,
                 exit_lane=exit_lane or "Unknown", trips=visits, returns=returns,
+                actions=actions, estimated_ticks=sorted(inferred), break_ticks=breaks,
+                sequence=" + ".join(a["label"] for a in actions) or kind,
+                standard_sequence=" + ".join(a["standard"] for a in actions) or kind,
                 observed_pct=observed, max_gap_s=gap/HZ, issues=issues, path=grid)
 
 
@@ -118,7 +130,9 @@ def similarity(a, b):
     """Compare geometry at the same timestamps. Never align around a missing stretch."""
     if a["start"] != b["start"] or a["route"] != b["route"]:
         return math.inf
-    ds = sorted(math.dist(x,y) for x,y in zip(a["path"], b["path"]) if x and y)
+    inferred = set(a["estimated_ticks"]) | set(b["estimated_ticks"])
+    ds = sorted(math.dist(x,y) for i,(x,y) in enumerate(zip(a["path"], b["path"]))
+                if x and y and i not in inferred)
     if len(ds) < 50 or ds[math.ceil(.90*len(ds))-1] > 95:
         return math.inf
     return median(ds)
@@ -169,7 +183,11 @@ def library(runs, event=None):
             if any(not isinstance(b["team"], str) or not re.fullmatch(r"[0-9]{1,5}", b["team"])
                    or b["alliance"] not in ("blue", "red") for b in robots):
                 continue
-            result = [classify(bot) for bot in robots]
+            try:
+                timeline = json.loads((runs.parent/"matches"/f.parent.name[:-6]/"timeline.json").read_text())
+            except (ValueError,OSError):
+                timeline = None
+            result = [classify(bot,timeline) for bot in robots]
         except (OSError, ValueError, TypeError, KeyError):
             continue
         for row in result:
@@ -192,7 +210,7 @@ def export(rows, folder):
     (folder/"index.html").write_text(page(rows))
     (folder/"paths.json").write_text(json.dumps(rows))
     with (folder/"routes.csv").open("w",newline="") as f:
-        cols = "event match team alliance start route exit_lane trips returns observed_pct max_gap_s pattern representative median_offset_in issues".split()
+        cols = "event match team alliance start route sequence standard_sequence exit_lane trips returns observed_pct max_gap_s pattern representative median_offset_in issues".split()
         writer = csv.DictWriter(f, fieldnames=cols, extrasaction="ignore")
         writer.writeheader()
         for row in rows:

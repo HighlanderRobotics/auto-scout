@@ -25,7 +25,7 @@ document.getElementById('notice').textContent=(data.calibration.approximate?'App
 document.getElementById('stats').textContent=`${data.summary.frames} sampled frames · ${data.summary.shown_track_ids} displayed IDs · ${data.summary.short_tracks_omitted} short tracks omitted. More than six IDs can result from fragmentation or false detections.`;
 for(const track of data.tracks){const label=document.createElement('label'),box=document.createElement('input');box.type='checkbox';box.checked=true;box.onchange=()=>{box.checked?hidden.delete(track.id):hidden.add(track.id);draw()};label.style.color=`rgb(${track.color})`;label.append(box,document.createTextNode(' Track '+track.id));document.getElementById('legend').append(label)}
 function connected(a,b){a=a._raw||a;b=b._raw||b;return !a.estimated&&!b.estimated&&b.t>a.t&&b.t-a.t<=data.max_gap_s&&Math.hypot(a.x-b.x,a.y-b.y)<=25}
-function estimatedJoin(a,b){a=a._raw||a;b=b._raw||b;const dt=b.t-a.t;return dt>0&&dt<=2&&Math.hypot(a.x-b.x,a.y-b.y)<=20*dt}
+function estimatedJoin(a,b){a=a._raw||a;b=b._raw||b;const dt=b.t-a.t;if(data.terrain_version)return dt>0&&dt<=data.max_gap_s&&(a.estimated||b.estimated);return dt>0&&dt<=2&&Math.hypot(a.x-b.x,a.y-b.y)<=20*dt}
 const smoothedCache=new Map();
 function displayTracks(){
  const radius=Number(document.getElementById('smoothing').value);
@@ -103,6 +103,18 @@ if(data.team_video){
 // long gap cannot loop wildly, points stay inside the field, nothing is drawn before the first or
 // after the last sighting, and gaps longer than MAX_GUESS_S stay empty. Raw data and exports are unchanged.
 (function(){
+ if(data.terrain_version){
+  const smoothing=document.getElementById('smoothing'),box=smoothing.closest('section');
+  smoothing.disabled=true;
+  smoothing.parentElement.hidden=true;
+  box.insertAdjacentHTML('afterbegin','<label>Hidden paths <select id="terrain"><option value="on">Terrain estimates</option><option value="off">Observed only</option></select></label>');
+  const mode=document.getElementById('terrain');
+  const raw=data.tracks.map(t=>({...t,points:t.points.filter(p=>!p.estimated)}));
+  displayTracks=()=>mode.value==='on'?data.tracks:raw;
+  box.querySelector('small').textContent='Dashed lines and hollow markers estimate motion around hubs and towers. Gaps over 5 s or without a feasible route stay empty.';
+  mode.onchange=()=>draw();
+  draw();return;
+ }
  const MAX_GUESS_S=8,MAX_SPEED=40;
  const box=document.getElementById('smoothing').closest('section');
  const label=document.createElement('label');label.innerHTML='Guess hidden path <select id="guess"><option value="0" selected>Off</option><option value="1">On</option></select>';

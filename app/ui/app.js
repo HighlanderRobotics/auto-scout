@@ -81,10 +81,10 @@ async function thumb(canvas, name) {
 }
 function openMap(m) {
   $('#viewerShare').hidden = false; $('#viewerReveal').hidden = false;
-  $('#viewerTab').onclick = () => window.open(`/runs/${encodeURIComponent(m.name)}/animation.html`, '_blank');
+  $('#viewerTab').onclick = () => window.open(`/runs/${encodeURIComponent(m.name)}/terrain.html`, '_blank');
   currentMap = m;
   $('#viewerTitle').textContent = m.name;
-  $('#viewerFrame').src = `/runs/${encodeURIComponent(m.name)}/animation.html`;
+  $('#viewerFrame').src = `/runs/${encodeURIComponent(m.name)}/terrain.html`;
   show('viewer');
 }
 $('#viewerShare').onclick = () => currentMap && share(currentMap.name);
@@ -223,7 +223,7 @@ function renderScouts() {
     el.onclick = e => {
       const a = e.target.closest('[data-a]')?.dataset.a || (m.report ? 'report' : job ? 'job' : 'setup');
       if (a === 'report') openPage(m.title || m.name, `/runs/${encodeURIComponent(m.report)}/report.html`);
-      else if (a === 'map') openPage(`${m.title || m.name} · path map`, `/runs/${encodeURIComponent(m.map)}/animation.html`, m.map);
+      else if (a === 'map') openPage(`${m.title || m.name} · path map`, `/runs/${encodeURIComponent(m.map)}/terrain.html`, m.map);
       else if (a === 'job') { selectedJob = job.id; show('jobs'); }
       else openMatch(m.name);
     };

@@ -934,6 +934,34 @@ class AppHandler(RunHandler):
 
     def do_GET(self):
         path = urlparse(self.path).path
+        replay = re.fullmatch(r"/runs/([A-Za-z0-9_-]+)/terrain\.(html|json)", path)
+        if replay:
+            from terrain import upgrade
+            folder = RUNS / replay[1]
+            source = folder / "paths.json"
+            if not source.resolve().is_relative_to(RUNS.resolve()):
+                return self.send_error(404)
+            data = read_json(source) if source.is_file() else None
+            if not data or data.get("identity_mode") != "team":
+                if replay[2] == "html" and (folder / "animation.html").is_file():
+                    self.send_response(302)
+                    self.send_header("Location", "animation.html")
+                    self.end_headers()
+                    return
+                return self.send_error(404, "No team paths for this match")
+            payload = json.dumps(upgrade(data), separators=(",", ":")).replace("<", "\\u003c")
+            mime = "application/json"
+            if replay[2] == "html":
+                template = (ROOT / "auto_paths_viewer.html").read_text()
+                payload = template.replace("__PATH_DATA__", payload)
+                mime = "text/html"
+            body = payload.encode()
+            self.send_response(200)
+            self.send_header("Content-Type", mime + "; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if path == "/auto-paths":
             import auto_routes
             body = auto_routes.page(auto_routes.library(RUNS)).encode()
