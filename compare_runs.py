@@ -1,4 +1,7 @@
-"""Compare tracking runs from different models against a reference run (Opus).
+"""Compare tracking runs against a reference run.
+
+For two local solves over identical detections, including unnamed boxes, use
+.venv/bin/python compare_runs.py --local BASE/predictions train NEW/predictions frozen
 
 Usage: .venv/bin/python compare_runs.py track/final opus track/sonnet_final sonnet track/haiku_final haiku
 The first folder is the reference. For each frame, each robot box is matched to the reference box of the
@@ -30,9 +33,33 @@ def usage(folder):
     return tin, tout
 
 
+def compare_local(reference, candidate):
+    """Report stability for the same input detections. Unknown is an explicit result."""
+    if not reference or reference.keys() != candidate.keys():
+        raise ValueError("Local comparisons need the same nonempty set of frames")
+    counts = dict(same=0, changed_team=0, newly_named=0, newly_unknown=0)
+    for frame, data in reference.items():
+        before, after = data["robots"], candidate[frame]["robots"]
+        if len(before) != len(after):
+            raise ValueError(f"Different detection counts in {frame}")
+        for a, b in zip(before, after):
+            if a["track"] != b["track"] or a["box"] != b["box"]:
+                raise ValueError(f"Different input detections in {frame}")
+            if a["team"] == b["team"]:
+                counts["same"] += 1
+            elif a["team"] == "unknown":
+                counts["newly_named"] += 1
+            elif b["team"] == "unknown":
+                counts["newly_unknown"] += 1
+            else:
+                counts["changed_team"] += 1
+    return counts
+
+
 def main():
     global TEAMS
     parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--local', action='store_true', help='Compare all local labels on identical detections')
     parser.add_argument('--roster',type=Path,help='JSON mapping team numbers to red/blue for another match')
     parser.add_argument('runs',nargs='+',help='Alternating run folders and price/model labels')
     options=parser.parse_args()
@@ -46,6 +73,12 @@ def main():
     runs = [(args[i], args[i + 1]) for i in range(0, len(args), 2)]
     ref_dir, ref_name = runs[0]
     ref = load(ref_dir)
+    if options.local:
+        if len(runs) < 2:
+            parser.error("Provide a reference and one or more local runs")
+        for folder, name in runs[1:]:
+            print(json.dumps(dict(reference=ref_name, candidate=name, **compare_local(ref, load(folder)))))
+        return
     print(f"{'run':8} {'frames':>6} {'same name as ' + ref_name:>18} {'boxes overlap':>14} {'bumper reads':>13} {'tokens in/out':>16} {'cost $':>7}")
     for folder, name in runs:
         run = load(folder)

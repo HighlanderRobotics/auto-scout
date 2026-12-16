@@ -9,12 +9,23 @@ import argparse
 import contextlib
 import io
 import json
-import shutil
+import math
+import tempfile
 from collections import Counter
 from pathlib import Path
 
 from consistent_ids import load_match
 from identity_solver import solve
+
+
+def windows(start, end, blocks):
+    """Inclusive solver windows. Each timestamp belongs to exactly one block."""
+    if blocks < 1 or end < start:
+        raise ValueError("Invalid holdout bounds")
+    width = (end - start) / blocks
+    for b in range(blocks):
+        right = end if b == blocks - 1 else math.nextafter(start + (b + 1) * width, -math.inf)
+        yield [start + b * width, right]
 
 
 def main():
@@ -29,28 +40,28 @@ def main():
     tracks = json.loads((a.run / "tracklets.json").read_text())
     evidence = json.loads((a.run / "evidence.json").read_text())
     t0, t1 = tracks["frames"][0]["t"], tracks["frames"][-1]["t"]
-    width = (t1 - t0) / a.blocks
     total, rows = Counter(), []
-    for b in range(a.blocks):
-        window = [t0 + b * width, t0 + (b + 1) * width]
-        name = f"holdout_{b}"
-        with contextlib.redirect_stdout(io.StringIO()):
-            folder = solve(cfg, a.run, tracks, a.keyframes, params={"hide_reads": window}, predictions_name=name)
-        counts = Counter()
-        hidden = {}
-        for row in evidence:
-            if row["kind"] == "ocr" and row["text"] in cfg["alliance"] and row["confidence"] >= a.min_conf:
-                frame = tracks["frames"][row["fi"]]
-                if window[0] <= frame["t"] <= window[1]:
-                    hidden[(row["fi"], row["ri"])] = row["text"]
-        for (fi, ri), team in hidden.items():
-            pred = json.loads((folder / (tracks["frames"][fi]["frame"][:-4] + ".json")).read_text())["robots"][ri]["team"]
-            counts["correct" if pred == team else "unknown" if pred == "unknown" else "wrong"] += 1
-            if pred not in (team, "unknown"):
-                rows.append({"t": tracks["frames"][fi]["t"], "read": team, "predicted": pred})
-        total.update(counts)
-        print(f"block {b + 1}: {window[0]:.1f}-{window[1]:.1f}s hidden exact reads {len(hidden)}: {dict(counts)}", flush=True)
-        shutil.rmtree(folder); (a.run / f"{name}_summary.json").unlink()
+    for b, window in enumerate(windows(t0, t1, a.blocks)):
+        with tempfile.TemporaryDirectory(prefix="holdout_", dir=a.run) as temp:
+            name = str(Path(temp).resolve() / "predictions")
+            with contextlib.redirect_stdout(io.StringIO()):
+                folder = solve(cfg, a.run, tracks, a.keyframes, params={"hide_reads": window}, predictions_name=name)
+            counts = Counter()
+            hidden = {}
+            for row in evidence:
+                if row["kind"] == "ocr" and row["text"] in cfg["alliance"] and row["confidence"] >= a.min_conf:
+                    frame = tracks["frames"][row["fi"]]
+                    if window[0] <= frame["t"] <= window[1]:
+                        hidden.setdefault((row["fi"], row["ri"]), set()).add(row["text"])
+            # A crop with conflicting roster numbers is not a usable identity reference.
+            hidden = {key: next(iter(teams)) for key, teams in hidden.items() if len(teams) == 1}
+            for (fi, ri), team in hidden.items():
+                pred = json.loads((folder / (tracks["frames"][fi]["frame"][:-4] + ".json")).read_text())["robots"][ri]["team"]
+                counts["correct" if pred == team else "unknown" if pred == "unknown" else "wrong"] += 1
+                if pred not in (team, "unknown"):
+                    rows.append({"t": tracks["frames"][fi]["t"], "read": team, "predicted": pred})
+            total.update(counts)
+            print(f"block {b + 1}: {window[0]:.1f}-{window[1]:.1f}s hidden exact reads {len(hidden)}: {dict(counts)}", flush=True)
     result = {"blocks": a.blocks, "min_conf": a.min_conf, **total, "wrong_examples": rows[:30]}
     (a.run / "holdout_score.json").write_text(json.dumps(result, indent=1) + "\n")
     print("total", dict(total))

@@ -119,19 +119,22 @@ function updateForm() {
     (m.frames_ready ? '' : '<span class="warn">This match has no extracted frames yet.</span>') : '';
   const reuse = $('#fReuse').value, name = $('#fName').value || '…';
   $('#namePreview').textContent = `runs/${name}_map` + (reuse ? '' : ` and runs/${name}_ids`);
+  $('#fNaming').hidden = Boolean(reuse);
+  const frozen = $('#fNaming').value === 'frozen';
   $('#reuseHint').textContent = reuse ? 'Skips tracking and naming and reuses that run’s robot names. Only the map is redrawn (about 1 min).'
-    : 'Tracks every robot, reads bumpers, learns each robot’s look for this match and solves the names.';
+    : frozen ? 'Uses a saved appearance model. Double-check team identities when bumper reads are sparse.'
+    : 'Tracks every robot, reads bumpers and trains an appearance model for this match.';
   const steps = reuse ? ($('#fBridge').checked ? 'draw the map, filling gaps if that run has not been bridged' : 'draw the map')
     : `track robots → name robots${$('#fBridge').checked ? ' → fill trench passes' : ''} → draw the map`;
-  $('#estimate').innerHTML = `<b>Steps:</b> ${steps}. Time: about ${reuse ? '1–3' : '12–20'} minutes on a Mac. Cost: $0, no Claude API calls.` +
+  $('#estimate').innerHTML = `<b>Steps:</b> ${steps}. ${reuse ? 'Reuses saved names.' : frozen ? 'No training step.' : 'Includes per-match training.'} Cost: $0, no Claude API calls.` +
     (state.platform !== 'Darwin' && !reuse ? '<br><span class="warn">Local text recognition requires the portable OCR dependencies in requirements-ocr.txt.</span>' : '');
 }
-['#fMatch', '#fReuse', '#fBridge', '#fName'].forEach(id => $(id).addEventListener('input', updateForm));
+['#fMatch', '#fReuse', '#fNaming', '#fBridge', '#fName'].forEach(id => $(id).addEventListener('input', updateForm));
 $('#newForm').onsubmit = async e => {
   e.preventDefault(); $('#formError').textContent = '';
   try {
     const job = await api('/api/jobs', {match: $('#fMatch').value, video: $('#fVideo').value, calibration: $('#fCal').value,
-      start: +$('#fStart').value, duration: +$('#fDur').value, reuse: $('#fReuse').value, bridge: $('#fBridge').checked, name: $('#fName').value.trim()});
+      start: +$('#fStart').value, duration: +$('#fDur').value, reuse: $('#fReuse').value, naming: $('#fNaming').value, bridge: $('#fBridge').checked, name: $('#fName').value.trim()});
     selectedJob = job.id; $('#fName').value = ''; await refresh(); show('jobs');
   } catch (err) { $('#formError').textContent = err.message; }
 };
@@ -351,7 +354,7 @@ $('#mStart').onclick = async () => {
   const blue = [...document.querySelectorAll('.team[data-side=blue]')].map(e => e.value.trim());
   const red = [...document.querySelectorAll('.team[data-side=red]')].map(e => e.value.trim());
   try {
-    const job = await api(`/api/scout/${encodeURIComponent(cal.name)}/start`, {blue, red, quick: $('#mQuick').checked});
+    const job = await api(`/api/scout/${encodeURIComponent(cal.name)}/start`, {blue, red, naming: $('#mNaming').value});
     selectedJob = job.id; await refresh(); show('jobs');
   } catch (e) { $('#mError').textContent = e.message; }
 };

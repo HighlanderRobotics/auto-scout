@@ -51,6 +51,19 @@ To make the installer zip for other people, run `.venv/bin/python release/build_
   Reuse an earlier robot-naming run (about 1 min) or name robots from scratch (about 15 min). No API cost.
 - **Jobs** shows each step's progress and the live log.
 
+### Robot naming
+
+In **Scout a match** or **New map**, choose **Fast · no retraining** to use a frozen
+ResNet18. It runs once over the robot crops and still uses the current rosters,
+bumper reads and motion constraints. The desktop default remains **Standard**.
+Fast made more wrong assignments in the held-out bumper test even though it
+correctly named slightly more of the tested crops overall. Check sparse reads
+before relying on a defender's identity. [Timing and accuracy](DETAILS.md#frozen-appearance)
+
+For a new CLI run, add `--appearance frozen` to `consistent_ids.py solve`.
+Keep the same output directory for later steps in that run. Use a different directory
+when comparing methods.
+
 ### Local OCR
 
 The desktop pipeline reads up to 60 robot crops per image. If a team has fewer than three

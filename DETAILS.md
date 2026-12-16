@@ -766,6 +766,65 @@ A separate CPU RapidOCR check on 16 one-second Glendale QM8 overlay frames recov
 both rosters on all 16 and both scores on 10. The 360-crop sample yielded 66 distinct
 roster hits after retry. This check does not measure accuracy or RTX performance.
 
+## Frozen appearance
+
+Choose **Fast · no retraining** in either desktop workflow, or run the following in
+a checkout with prepared frames, detector weights and a match config.
+
+```sh
+.venv/bin/python consistent_ids.py solve --appearance frozen --match configs/identity_einstein_f1.json --out runs/identity_frozen
+.venv/bin/python evaluate_identity_holdout.py --match configs/identity_einstein_f1.json --run runs/identity_frozen
+```
+
+This mode uses the same torchvision ImageNet ResNet18 weights as training mode.
+Torchvision downloads them once if absent. The network stays in evaluation mode with
+gradients disabled. Upper and lower halves of the last feature map provide 1,024
+values per crop. The code centers the features, downweights variation seen within
+tracks using a regularized covariance matrix and averages nearby views on the same
+track within one second. There is no optimizer or saved per-match neural network.
+The solver still estimates team centroids and applies bumper, co-visibility and
+movement constraints. It uses separate cosine cutoffs for these centered features.
+
+The encoder selects CUDA, then Metal, then CPU when available. This applies to
+appearance encoding only. Existing untagged embeddings load as trained features.
+`metric_config.json` records the frozen encoder, zero training steps and elapsed
+seconds. Explicitly requesting a different mode on a cached run fails. Use a new
+output folder to change modes. Standard and Quicker retain 1,200 and 800 training steps.
+
+### December 2026 replay
+
+Each paired run used identical saved detections, batched OCR and color evidence.
+The trained baseline used previously saved per-match embeddings. We hid each quarter's
+bumper votes from the solver in turn, then checked the hidden exact roster reads
+at confidence ≥0.8. Each unambiguous crop counts once. Wrong assignments and unknowns
+both count as misses. The checks measure agreement with OCR, which can itself be
+wrong. Nearby frames are correlated and unreadable robots are underrepresented.
+The three paired matches informed development. The other two were held back and
+had no saved trained baseline.
+
+| Match | Trained correct / wrong / unknown | Frozen correct / wrong / unknown | Frozen seconds |
+| --- | ---: | ---: | ---: |
+| Glendale QM7 | 705 / 4 / 21 | 712 / 8 / 10 | 44.4 |
+| Glendale QM8 | 482 / 0 / 7 | 479 / 6 / 4 | 62.9 |
+| NorCal SF7M1 | 252 / 0 / 11 | 253 / 0 / 10 | 36.9 |
+| NorCal SF4M1 | no baseline | 396 / 3 / 11 | 64.0 |
+| NorCal SF11M1 | no baseline | 313 / 7 / 13 | 70.3 |
+
+Across the three paired matches, correct reads rose from 1,439 to 1,444 out of
+1,482. Wrong names rose from 4 to 14 and unknowns fell from 39 to 24. Precision
+among named crops fell from 99.72% to 99.04%. In QM8 all six reads for 6000 were in
+the first block. Hiding them led to six assignments to 702. Keep Standard for
+decisions where a wrong name costs more than an unknown.
+
+On Apple Silicon the historical 1,200-step training loops alone took 1,144 seconds
+for QM8 and 1,133 seconds for SF7M1. The complete frozen feature stage, including
+frame loading, ran about 18× and 31× faster respectively. These measurements
+exclude detection, OCR, solving and rendering. QM7 used 800 steps with overlapping
+jobs, so its timing is unsuitable for a direct speed comparison.
+[Replay data](results/frozen_appearance_2026.json) includes detection-level label
+changes. To check stability across two solves on identical detections, use
+`compare_runs.py --local OLD/predictions train NEW/predictions frozen`.
+
 ## Consistent team identity (2026-12-12)
 
 **Problem.** Team names on robots were inconsistent: the local pipelines (`team_paths.py`,

@@ -320,7 +320,9 @@ def main():
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--weights", type=Path, help="detector; default: the match config's weights, else local_robot_v1")
     p.add_argument("--device", default="auto")
-    p.add_argument("--metric-steps", type=int, default=1200, help="per-match appearance training steps")
+    p.add_argument("--appearance", choices=["train", "frozen"],
+                   help="train per match (default) or use the frozen ResNet18 encoder")
+    p.add_argument("--metric-steps", type=int, help="per-match training steps (default 1200)")
     p.add_argument("--model", default="claude-sonnet-5-5")
     p.add_argument("--effort", default="low")
     p.add_argument("--every", type=float, default=2.0, help="seconds between Claude keyframes")
@@ -332,13 +334,15 @@ def main():
     p.add_argument("--window", type=float, nargs=2, help="label: only keyframes between these video seconds")
     p.add_argument("--tag", default="", help="label: suffix for the keyframe folder name")
     a = p.parse_args()
+    if a.metric_steps is not None and (a.metric_steps <= 0 or a.appearance == "frozen"):
+        p.error("--metric-steps must be positive and cannot be used with --appearance frozen")
     cfg = load_match(a.match)
     a.weights = a.weights or Path(cfg.get("weights", ROOT / "runs/local_robot_v1/weights/best.pt"))
     a.out.mkdir(parents=True, exist_ok=True)
     tracks = stage_track(cfg, a.out, a.weights, a.device)
     stage_evidence(cfg, a.out, tracks)
     import identity_metric
-    identity_metric.train(cfg, tracks, a.out, a.device, steps=a.metric_steps)
+    identity_metric.prepare(cfg, tracks, a.out, a.device, mode=a.appearance, steps=a.metric_steps)
     if a.stage == "local":
         return
     if a.stage in ("label", "all"):

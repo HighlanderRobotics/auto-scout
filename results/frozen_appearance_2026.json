@@ -1,0 +1,96 @@
+{
+  "platform": "Apple M2 / MPS",
+  "blocks": 4,
+  "min_ocr_confidence": 0.8,
+  "reference": "Held-out exact roster reads, one vote per unambiguous crop. Unknowns count as misses.",
+  "timing": "Frozen appearance only. Includes loading crops and writing the archive, excludes detection, OCR and solve.",
+  "trials": [
+    {
+      "match": "2026cagle_qm7",
+      "seconds": 44.428,
+      "frozen": {
+        "correct": 712,
+        "wrong": 8,
+        "unknown": 10
+      },
+      "trained": {
+        "correct": 705,
+        "wrong": 4,
+        "unknown": 21
+      },
+      "training_steps": 800,
+      "label_comparison": {
+        "reference": "train",
+        "candidate": "frozen",
+        "same": 4852,
+        "changed_team": 22,
+        "newly_named": 38,
+        "newly_unknown": 91
+      }
+    },
+    {
+      "match": "2026cagle_qm8",
+      "seconds": 62.877,
+      "frozen": {
+        "correct": 479,
+        "wrong": 6,
+        "unknown": 4
+      },
+      "trained": {
+        "correct": 482,
+        "wrong": 0,
+        "unknown": 7
+      },
+      "training_steps": 1200,
+      "label_comparison": {
+        "reference": "train",
+        "candidate": "frozen",
+        "same": 4425,
+        "changed_team": 25,
+        "newly_named": 23,
+        "newly_unknown": 75
+      }
+    },
+    {
+      "match": "2026cancmp_sf7m1",
+      "seconds": 36.85,
+      "frozen": {
+        "correct": 253,
+        "wrong": 0,
+        "unknown": 10
+      },
+      "trained": {
+        "correct": 252,
+        "wrong": 0,
+        "unknown": 11
+      },
+      "training_steps": 1200,
+      "label_comparison": {
+        "reference": "train",
+        "candidate": "frozen",
+        "same": 3885,
+        "changed_team": 42,
+        "newly_named": 209,
+        "newly_unknown": 180
+      }
+    },
+    {
+      "match": "2026cancmp_sf4m1",
+      "seconds": 63.967,
+      "frozen": {
+        "correct": 396,
+        "wrong": 3,
+        "unknown": 11
+      }
+    },
+    {
+      "match": "2026cancmp_sf11m1",
+      "seconds": 70.254,
+      "frozen": {
+        "correct": 313,
+        "wrong": 7,
+        "unknown": 13
+      }
+    }
+  ]
+}

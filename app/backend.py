@@ -207,6 +207,18 @@ class JobQueue:
 QUEUE = JobQueue()
 
 
+def naming_flags(body):
+    """Accept old clients' quick flag as well as the explicit naming selector."""
+    mode = body.get("naming", "quick" if body.get("quick") else "standard")
+    if mode == "standard":
+        return []
+    if mode == "quick":
+        return ["--metric-steps", "800"]
+    if mode == "frozen":
+        return ["--appearance", "frozen"]
+    raise ValueError("Choose standard, quick or frozen robot naming.")
+
+
 def plan_job(body):
     """Validate a New map request and turn it into pipeline steps."""
     name = str(body.get("name", "")).strip()
@@ -235,8 +247,8 @@ def plan_job(body):
         ids_dir = RUNS / f"{name}_ids"
         if ids_dir.exists():
             raise ValueError(f"runs/{ids_dir.name} already exists. Pick another name.")
-        steps += [("Track robots and read bumpers", [py, "-u", "consistent_ids.py", "local", "--match", m, "--out", rel_new(ids_dir)]),
-                  ("Name every robot", [py, "-u", "consistent_ids.py", "solve", "--match", m, "--out", rel_new(ids_dir)])]
+        steps += [("Track robots and read bumpers", [py, "-u", "consistent_ids.py", "local", "--match", m, "--out", rel_new(ids_dir)] + naming_flags(body)),
+                  ("Name every robot", [py, "-u", "consistent_ids.py", "solve", "--match", m, "--out", rel_new(ids_dir)] + naming_flags(body))]
     if body.get("bridge", True) and (reuse == "" or not (ids_dir / "predictions_bridged").is_dir() or body.get("rebridge")):
         steps.append(("Fill trench passes and short gaps", [py, "-u", "gap_bridge.py", "--match", m, "--run", rel_new(ids_dir)]))
     steps.append(("Draw the 2D map", [py, "-u", "identity_paths.py", "--match", m, "--run", rel_new(ids_dir),
@@ -403,9 +415,8 @@ def plan_scout(name, body):
     cfg_path = scout_match.write_config(name, blue, red, rel(d / "calibration.json"))
     meta = read_json(d / "match.json")
     py, m, cal = python(), rel(cfg_path), rel(d / "calibration.json")
-    steps_flag = ["--metric-steps", "800"] if body.get("quick") else []
-    steps = [("Track robots and read bumpers", [py, "-u", "consistent_ids.py", "local", "--match", m, "--out", rel_new(ids)] + steps_flag),
-             ("Name every robot", [py, "-u", "consistent_ids.py", "solve", "--match", m, "--out", rel_new(ids)]),
+    steps = [("Track robots and read bumpers", [py, "-u", "consistent_ids.py", "local", "--match", m, "--out", rel_new(ids)] + naming_flags(body)),
+             ("Name every robot", [py, "-u", "consistent_ids.py", "solve", "--match", m, "--out", rel_new(ids)] + naming_flags(body)),
              ("Fill trench passes and short gaps", [py, "-u", "gap_bridge.py", "--match", m, "--run", rel_new(ids)]),
              ("Draw the path map (auto and full match)", [py, "-u", "identity_paths.py", "--match", m, "--run", rel_new(ids), "--calibration", cal,
                                          "--video", meta["video"], "--start", f"{meta['auto_start']:g}", "--duration", f"{scout_match.MATCH_S:g}",
