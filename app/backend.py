@@ -402,11 +402,28 @@ def list_scouts():
             continue
         report = RUNS / f"{d.name}_scout" / "report.html"
         mp = RUNS / f"{d.name}_map" / "animation.html"
+        fuel = RUNS / f"{d.name}_fuel" / "index.html"
         out.append({"name": d.name, "title": meta.get("title"), "status": "done" if report.is_file() else meta.get("status"),
                     "blue": meta.get("blue"), "red": meta.get("red"), "auto_start": meta.get("auto_start"),
+                    "fuel": fuel.parent.name if fuel.is_file() else None,
+                    "can_track_fuel": (d/"video.mp4").is_file() and (d/"calibration.json").is_file()
+                                      and isinstance(meta.get("auto_start"), (int,float)),
                     "report": f"{d.name}_scout" if report.is_file() else None, "map": f"{d.name}_map" if mp.is_file() else None,
                     "calibrated": (d / "calibration.json").is_file(), "modified": (d / "match.json").stat().st_mtime})
     return sorted(out, key=lambda m: -m["modified"])
+
+
+def plan_fuel(name):
+    folder = match_dir(name)
+    meta = read_json(folder/"match.json") or {}
+    if not ((folder/"video.mp4").is_file() and (folder/"calibration.json").is_file()
+            and isinstance(meta.get("auto_start"), (int,float))):
+        raise ValueError("Fuel tracking needs the original match video, auto start and field calibration.")
+    out = RUNS / f"{name}_fuel"
+    if (out/"index.html").exists():
+        raise ValueError("This match already has a fuel replay.")
+    step = ("Track airborne fuel", [python(), "-u", "fuel_tracks.py", rel(folder), "--out", rel_new(out)])
+    return Job(name, [step], dict(kind="fuel", scout=name, fuel=out.name))
 
 
 def scout_detail(name):
@@ -1028,12 +1045,13 @@ class AppHandler(RunHandler):
                     return self.send_json(QUEUE.add(job).view())
             if path.startswith("/api/scout/") and path.endswith("/calibrate"):
                 return self.send_json(calibrate(path.split("/")[3], data))
-            if path.startswith("/api/scout/") and path.endswith("/start"):
+            if path.startswith("/api/scout/") and path.endswith(("/start", "/fuel")):
                 with QUEUE.cv:
                     name = path.split("/")[3]
                     if any(j.name == name and j.status in ("running", "queued") for j in QUEUE.jobs.values()):
                         raise ValueError("That match is already queued.")
-                    return self.send_json(QUEUE.add(plan_scout(name, data)).view())
+                    job = plan_fuel(name) if path.endswith("/fuel") else plan_scout(name, data)
+                    return self.send_json(QUEUE.add(job).view())
             if path == "/api/share":
                 z = make_share_zip(str(data.get("map", "")))
                 if data.get("reveal", True):

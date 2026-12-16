@@ -811,6 +811,47 @@ The remaining 298 appearances need review, including 63 with no auto path.
 This sample favors visible home-zone routes and does not validate the identity
 of the robots. Earlier reports do not gain the new field filter retroactively.
 
+## Airborne fuel replay
+
+Run `.venv/bin/python fuel_tracks.py matches/2026cagle_qm12b --out runs/2026cagle_qm12b_fuel`
+from an installation with match.json, calibration.json and video.mp4. The
+desktop match card runs the same step in the job queue. The replay reads
+the existing video through a relative link. Compact runs without the video
+cannot run this step. No extra video copy, model weights or service calls
+are required.
+
+The tracker samples 30 Hz from auto start in a normalized 1920 × 1080 view.
+The two hub gates are approximate. Their centers are projected from the
+field plane and shifted up by 1.55 projected hub widths. Yellow components
+in the airborne band are associated one-to-one using predicted position,
+apparent size and an unmatched option. Established tracks can skip two
+samples. A linear horizontal and quadratic vertical fit must span at least
+six sample intervals and 36 vertical pixels, with positive downward
+acceleration and at most seven pixels RMS residual. A descending observation
+in a gate counts once per track. Crossings can fragment or exchange IDs.
+Camera changes invalidate the fixed gates. The detector does not follow
+carpet fuel or establish a shooter, a made shot or an active hub.
+
+In flights.json, start is the video offset in seconds and fps is the sampling
+rate. Each flight contains inclusive start and end sample indexes, measured
+points [sample, x, y], fit_error_px, and nullable side and approach index.
+Track IDs are one-based array positions. Gaps contain no synthetic points.
+
+| Glendale replay | Flight tracks | Blue / red approaches | Final blue / red fuel OCR | Runtime |
+| --- | ---: | ---: | ---: | ---: |
+| QM12b | 864 | 353 / 146 | 259 / 205 | 65.8 s |
+| QM42 | 328 | 212 / 12 | 325 / 71 | 70.6 s |
+
+Both local 163-second runs overlapped in time. Counter readings came from
+the same video IDs and were used only for comparison. For each alliance,
+compare approach counts in successive five-second windows to the change in
+the cumulative fuel counter two seconds later. Interpolate endpoints only
+with a reading within one second and skip decreases or jumps of 70 or more.
+The pooled Pearson correlations were 0.64 across 64 windows in QM12 and
+0.65 across 56 in QM42. These development checks measure timing agreement.
+They cannot measure individual ball recall or scoring precision. Robot
+identity references do not contain ball labels.
+
 ## Tracking recovery
 
 The named tracker projects the bottom of each robot box through the calibrated

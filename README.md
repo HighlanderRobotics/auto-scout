@@ -206,6 +206,16 @@ exported files stay unchanged. See [tracking tests](DETAILS.md#tracking-recovery
 
 Details, commands for a new match, and all scores: [DETAILS.md](DETAILS.md#consistent-team-identity-2026-12-12).
 
+## Airborne fuel replay
+
+In the match list, choose **Track fuel · beta** for a calibrated match with
+the original video still available. Open **Fuel replay** to step through
+individual yellow flight tracks, show IDs, or jump to a burst near a hub.
+The chart counts candidate approaches. Misses, duplicate tracks and hidden
+balls prevent reliable score counts. The tool does not change reports or
+run during automatic tournament scouting. Keep the video for playback.
+[Method and Glendale checks](DETAILS.md#airborne-fuel-replay)
+
 ## Hybrid shooting pilot
 
 The current direction is **human-assisted shooting and fuel review** on NorCal QM3.
