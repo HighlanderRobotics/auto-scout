@@ -5,6 +5,7 @@ starts the local pipeline as subprocesses, one job at a time, and reports progre
 library plus the repo's own scripts, so it runs the same way on macOS, Windows and Linux.
 No Claude API calls are made by any step the app starts.
 """
+import hashlib
 import json
 import os
 import platform
@@ -129,19 +130,22 @@ class Job:
 
     def view(self, tail=120):
         lines = []
-        if self.log_path.is_file():
+        if tail and self.log_path.is_file():
             with self.log_path.open("r", errors="replace") as f:
                 lines = f.readlines()[-tail:]
         return {"id": self.id, "name": self.name, "meta": self.meta, "status": self.status, "error": self.error,
                 "created": self.created, "log": "".join(lines), "log_path": rel(self.log_path),
                 "steps": [{k: s[k] for k in ("title", "status", "started", "ended")} for s in self.steps]}
 
+    def iter_steps(self):
+        return iter(self.steps)
+
     def run(self):
         LOGS.mkdir(exist_ok=True)
         self.status = "running"
         env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONPATH=str(ROOT))
         with self.log_path.open("a") as log:
-            for step in self.steps:
+            for step in self.iter_steps():
                 if self.cancelled:
                     step["status"] = "skipped"
                     continue
@@ -169,6 +173,8 @@ class Job:
 
     def cancel(self):
         self.cancelled = True
+        if self.status == "queued":
+            self.status = "cancelled"
         with self.lock:
             if self.proc and self.proc.poll() is None:
                 self.proc.terminate()
@@ -196,7 +202,9 @@ class JobQueue:
                     self.cv.wait()
                 job = next(self.jobs[i] for i in self.order if self.jobs[i].status == "queued")
             try:
-                job.run()
+                if not job.cancelled:
+                    job.run()
+                    finish_meta(job)
             except Exception as e:  # keep the queue alive; report on the job
                 job.status, job.error = "failed", f"{type(e).__name__}: {e}"
 
@@ -428,6 +436,155 @@ def plan_scout(name, body):
                              "duration": scout_match.MATCH_S, "ids_run": ids.name, "map": mp.name, "report": rep.name})
 
 
+def event_rows(body):
+    """Load a TBA event export, an offline snapshot, or the live schedule."""
+    event = str(body.get("event", "")).strip().lower()
+    if not re.fullmatch(r"2026[a-z0-9]{2,30}", event):
+        raise ValueError("Enter a 2026 TBA event key such as 2026cagle.")
+    rows = body.get("matches")
+    if rows is None:
+        import urllib.request
+        cache = RUNS / "events" / f"{event}.json"
+        key = os.environ.get("TBA_AUTH_KEY")
+        try:
+            if cache.is_file():
+                rows = json.loads(cache.read_text())
+            elif key:
+                request = urllib.request.Request(
+                    f"https://www.thebluealliance.com/api/v3/event/{event}/matches",
+                    headers={"X-TBA-Auth-Key": key})
+                with urllib.request.urlopen(request, timeout=20) as response:
+                    rows = json.load(response)
+            else:
+                raise ValueError("Choose a TBA matches JSON file or set TBA_AUTH_KEY before launching.")
+        except (OSError, json.JSONDecodeError) as exc:
+            raise ValueError("Could not load the schedule. Check the event, file or TBA connection.") from exc
+    if not isinstance(rows, list) or not rows or len(rows) > 500:
+        raise ValueError("Expected a nonempty TBA event matches array (up to 500).")
+    seen = set()
+    result = []
+    for row in rows:
+        if not isinstance(row, dict) or row.get("event_key") != event:
+            raise ValueError("Every match must belong to the selected event.")
+        name = str(row.get("key"))
+        if not re.fullmatch(event + r"_(qm\d+|(?:ef|qf|sf|f)\d+m\d+)", name) or name in seen:
+            raise ValueError("Invalid or duplicate TBA match key.")
+        seen.add(name)
+        try:
+            teams = {s: [t.removeprefix("frc") for t in row["alliances"][s]["team_keys"]]
+                     for s in ("blue", "red")}
+            video = next((v["key"] for v in row.get("videos", []) if v.get("type") == "youtube"
+                          and re.fullmatch(r"[\w-]{11}", v.get("key", ""), re.ASCII)), None)
+        except (AttributeError, KeyError, TypeError) as exc:
+            raise ValueError(f"Malformed TBA data for {name}.") from exc
+        status = "ready"
+        roster = teams["blue"] + teams["red"]
+        if any(len(x) != 3 for x in teams.values()) or len(set(roster)) != 6 or not all(
+                re.fullmatch("[0-9]{1,5}", t) for t in roster):
+            status = "incomplete roster"
+        elif not video:
+            status = "no video"
+        result.append(dict(key=name, event=event, video=video, status=status, **teams))
+
+    def order(row):
+        code = row["key"].split("_")[1]
+        return (["qm", "ef", "qf", "sf", "f"].index(re.match("[a-z]+", code)[0]),
+                *map(int, re.findall(r"\d+", code)))
+    return sorted(result, key=order)
+
+
+def event_plan(rows):
+    active = {j.meta.get("match_key", j.name) for j in list(QUEUE.jobs.values())
+              if j.status in ("running", "queued")}
+    completed = {}
+    for report in RUNS.glob("*_scout/report.html"):
+        alias = report.parent.name[:-6]
+        if NAME_OK.fullmatch(alias):
+            info = read_json(MATCHES / alias / "match.json") or {}
+            completed[info.get("source")] = alias
+    for row in rows:
+        key = row["key"]
+        source = "https://www.youtube.com/watch?v=" + (row["video"] or "")
+        if source in completed and row["video"]:
+            row.update(status="complete", name=completed[source])
+            continue
+        name = key
+        attempt = 0
+        while True:
+            if key in active or name in active:
+                row["status"] = "queued"
+                break
+            if (RUNS / f"{name}_scout" / "report.html").is_file():
+                row["status"] = "complete"
+                break
+            if not match_dir(name).exists() and not any(
+                    (RUNS / f"{name}_{s}").exists() for s in ("ids", "map", "scout")):
+                break
+            # Never overwrite a partial run or reuse an unverified video.
+            attempt += 1
+            name = f"{key}_retry{attempt}"
+        row["name"] = name
+    return rows
+
+
+class TournamentJob(Job):
+    def __init__(self, row, calibration, naming):
+        self.row, self.calibration, self.naming = row, calibration, naming
+        name = row["name"]
+        source = "https://www.youtube.com/watch?v=" + row["video"]
+        prep = plan_prepare(dict(name=name, source=source))
+        super().__init__(name, [], dict(prep.meta, kind="event", event=row["event"], match_key=row["key"]))
+        self.steps = prep.steps
+
+    def iter_steps(self):
+        if shutil.disk_usage(ROOT).free < 2 * 1024**3:
+            raise ValueError("Less than 2 GiB free. Free space and preview the event again.")
+        yield self.steps[0]
+        if self.cancelled:
+            return
+        d = match_dir(self.name)
+        meta = read_json(d / "match.json")
+        for side in ("blue", "red"):
+            observed = set(meta["overlay_teams"][side])
+            if len(observed) == 3 and len(observed.intersection(self.row[side])) < 2:
+                raise ValueError(f"{side.title()} overlay disagrees with TBA. Check the video manually.")
+        if (d / "calibration.json").exists():
+            raise ValueError("Camera already configured. Continue this match manually.")
+        shutil.copyfile(ROOT / self.calibration, d / "calibration.json")
+        scout = plan_scout(self.name, dict(self.row, naming=self.naming))
+        self.meta.update(scout.meta)
+        self.steps.extend(scout.steps)
+        yield from scout.steps
+
+
+def tournament(body, start=False):
+    rows = event_rows(body)
+    digest = hashlib.sha256(json.dumps(rows, sort_keys=True).encode()).hexdigest()
+    with QUEUE.cv:
+        event_plan(rows)
+        free = round(shutil.disk_usage(ROOT).free / 1024**3, 1)
+        if not start:
+            return {"rows": rows, "free": free, "digest": digest}
+        if body.get("digest") != digest:
+            raise ValueError("The schedule changed. Preview it again.")
+        calibration = body.get("calibration")
+        if calibration not in [c["path"] for c in list_calibrations()]:
+            raise ValueError("Choose a saved calibration from this camera.")
+        naming_flags(body)
+        selected = body.get("selected")
+        if not isinstance(selected, list) or not all(isinstance(k, str) for k in selected):
+            raise ValueError("Choose matches from the preview.")
+        eligible = [r for r in rows if r["status"] == "ready" and r["key"] in selected]
+        if not eligible or len(eligible) != len(selected):
+            raise ValueError("Match availability changed. Preview the event again.")
+        if free < 2:
+            raise ValueError("Free at least 2 GiB before starting.")
+        jobs = [TournamentJob(r, calibration, body.get("naming", "standard")) for r in eligible]
+        for job in jobs:
+            QUEUE.add(job)
+        return {"first": jobs[0].id, "count": len(jobs)}
+
+
 def list_reports():
     out = []
     for p in RUNS.glob("*_scout/report.json") if RUNS.is_dir() else []:
@@ -503,6 +660,14 @@ class AppHandler(RunHandler):
             return self.send_json({"error": "Forbidden"}, 403)
         try:
             data = self.body()
+            if path in ("/api/event/preview", "/api/event/start"):
+                return self.send_json(tournament(data, path.endswith("/start")))
+            if path == "/api/event/cancel":
+                with QUEUE.cv:
+                    for job in QUEUE.jobs.values():
+                        if job.status == "queued" and job.meta.get("event") and job.meta["event"] == data.get("event"):
+                            job.cancel()
+                return self.send_json({"ok": True})
             if path == "/api/jobs":
                 return self.send_json(QUEUE.add(plan_job(data)).view())
             if path.startswith("/api/jobs/") and path.endswith("/cancel"):
@@ -511,11 +676,19 @@ class AppHandler(RunHandler):
                     job.cancel()
                 return self.send_json({"ok": True})
             if path == "/api/scout":
-                return self.send_json(QUEUE.add(plan_prepare(data)).view())
+                with QUEUE.cv:
+                    job = plan_prepare(data)
+                    if any(j.name == job.name and j.status in ("running", "queued") for j in QUEUE.jobs.values()):
+                        raise ValueError("That match is already queued.")
+                    return self.send_json(QUEUE.add(job).view())
             if path.startswith("/api/scout/") and path.endswith("/calibrate"):
                 return self.send_json(calibrate(path.split("/")[3], data))
             if path.startswith("/api/scout/") and path.endswith("/start"):
-                return self.send_json(QUEUE.add(plan_scout(path.split("/")[3], data)).view())
+                with QUEUE.cv:
+                    name = path.split("/")[3]
+                    if any(j.name == name and j.status in ("running", "queued") for j in QUEUE.jobs.values()):
+                        raise ValueError("That match is already queued.")
+                    return self.send_json(QUEUE.add(plan_scout(name, data)).view())
             if path == "/api/share":
                 z = make_share_zip(str(data.get("map", "")))
                 if data.get("reveal", True):

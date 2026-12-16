@@ -766,6 +766,35 @@ A separate CPU RapidOCR check on 16 one-second Glendale QM8 overlay frames recov
 both rosters on all 16 and both scores on 10. The 360-crop sample yielded 66 distinct
 roster hits after retry. This check does not measure accuracy or RTX performance.
 
+## Tournament scouting
+
+The desktop preview accepts a TBA v3 event matches array. A chosen file takes
+precedence over `runs/events/EVENT.json`, followed by a live request using the
+process environment variable `TBA_AUTH_KEY`. Credentials stay on the backend.
+The parser accepts 2026 qualification and playoff keys, takes the first valid
+YouTube ID per match, and requires six distinct numeric team IDs. Preview again
+after a schedule change. Use a different selection for each camera angle.
+
+The queue runs one match at a time. It reads the overlay, checks the TBA roster,
+copies the chosen calibration, then runs the same local tracking, naming, gap
+bridging, map and report steps as a single match. A full three-team overlay with
+fewer than two matches on either side stops that job for review. Missing reads
+fall back to TBA. Camera changes need manual review. One failed match does not
+stop the rest. Cancel waiting matches under Jobs to let the current match finish.
+
+Queue state lives in memory. After quitting, preview again to rebuild the queue.
+Completed reports are skipped by match name or canonical YouTube URL, including
+renamed runs. An interrupted run stays in place and a new attempt starts from
+video preparation under a fresh `_retryN` name. No automatic deletion occurs.
+The storage estimate uses 0.75 GiB per match from a Glendale QM8 run. Video
+length and output sizes vary. Each job checks for 2 GiB free before preparation.
+This check cannot guarantee enough room to finish a download.
+
+A dry run with the 74-match 2026 Glendale export recognized six existing reports,
+including a renamed QM12, planned 68 jobs and excluded all 68 from a second
+submission. This exercised scheduling with the worker disabled. It did not
+download the event or measure full-event tracking accuracy.
+
 ## Continuous integration
 
 The workflow in `.github/workflows/ci.yml` uses read-only repository permissions.
