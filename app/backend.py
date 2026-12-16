@@ -434,6 +434,12 @@ def plan_prepare(body):
     return Job(name, steps, {"kind": "prepare", "scout": name, "source": source})
 
 
+def require_ocr():
+    import lovat_ocr
+    if not (lovat_ocr.BINARY.is_file() and lovat_ocr.TEMPLATE.is_file()):
+        raise ValueError("Install the Lovat OCR service and template in bin/lovat first.")
+
+
 def plan_scout(name, body):
     import scout_match
     d = match_dir(name)
@@ -459,14 +465,27 @@ def plan_scout(name, body):
              ("Write the scouting report", [py, "-u", "scout_report.py", "--match", m, "--run", rel_new(ids), "--calibration", cal,
                                             "--timeline", rel(d / "timeline.json"), "--map-link", f"../{mp.name}/animation.html",
                                             "--out", rel_new(rep)])]
-    if body.get("lovat") is True:
-        import lovat_ocr
-        if not (lovat_ocr.BINARY.is_file() and lovat_ocr.TEMPLATE.is_file()):
-            raise ValueError("Install the Lovat service and template in bin/lovat first.")
-        source = meta.get("source", "")
-        video = re.search(r"(?:youtu\.be/|[?&]v=)([a-zA-Z0-9_-]{11})", source)
-        steps.insert(0, ("Read Lovat fuel counters",
-                         [py, "-u", "lovat_ocr.py", rel(d), name, video[1] if video else "", *blue, *red]))
+    require_ocr()
+    source = meta.get("source", "")
+    video = re.search(r"(?:youtu\.be/|[?&]v=)([a-zA-Z0-9_-]{11})", source)
+    video_id = body.get("video") or (video[1] if video else "")
+    match_key = body.get("key", name)
+    if not body.get("event"):
+        # Single-match videos can have arbitrary local names. Require an exact
+        # video and roster match before attaching an offline official record.
+        for cache in sorted((RUNS / "events").glob("2026*.json")) if video_id else []:
+            try:
+                rows = event_rows({"event": cache.stem, "matches": json.loads(cache.read_text())})
+            except (OSError, ValueError):
+                continue
+            found = next((r for r in rows if r["video"] == video_id and set(r["blue"]) == set(blue)
+                          and set(r["red"]) == set(red)), None)
+            if found:
+                match_key = found["key"]
+                (d / "official.json").write_text(json.dumps(found["official"]))
+                break
+    steps.insert(0, ("Read fuel and total points with Lovat OCR",
+                     [py, "-u", "lovat_ocr.py", rel(d), match_key, video_id, *blue, *red]))
     return Job(name, steps, {"kind": "scout", "scout": name, "match": m, "video": meta["video"], "start": meta["auto_start"],
                              "duration": scout_match.MATCH_S, "ids_run": ids.name, "map": mp.name, "report": rep.name})
 
@@ -529,6 +548,13 @@ def event_rows(body):
                 fuel = None
             official[side] = {k: v for k, v in (("total", total), ("fuel", fuel))
                               if type(v) is int and v >= 0}
+            fields = (breakdown.get(side) or {}) if isinstance(breakdown, dict) else {}
+            if isinstance(fields, dict):
+                for label, field in (("foul", "foulPoints"), ("auto_tower", "autoTowerPoints"),
+                                     ("end_tower", "endGameTowerPoints"), ("adjustment", "adjustPoints")):
+                    value = fields.get(field)
+                    if type(value) is int and (value >= 0 or label == "adjustment"):
+                        official[side][label] = value
         result.append(dict(key=name, event=event, video=video, status=status, official=official, **teams))
 
     def order(row):
@@ -598,7 +624,7 @@ def rebuild(settings):
         raise ValueError("Saved calibration missing. Preview the event again.")
     naming_flags(settings)
     return TournamentJob(current, settings["calibration"], settings["naming"],
-                         settings["compact"], settings["lovat"])
+                         settings["compact"])
 
 
 def restore_pending():
@@ -654,7 +680,8 @@ def clean_tournament(job):
             or not any(r.get("path") for r in robots)
             or not paths.get("tracks")
             or not (mp / "animation.html").is_file() or not (rep / "report.html").is_file()
-            or (job.lovat and not (read_json(rep / "lovat.json") or {}).get("channels"))):
+            or not (read_json(rep / "lovat.json") or {}).get("channels")
+            or not (rep / "scoreboard.csv").is_file()):
         raise ValueError("Output verification failed. Preserved working files.")
     for folder, pattern in ((d / "frames", r"f_\d+\.jpg"), (ids / "ocr_crops", r"d\d+_\d+\.jpg")):
         if folder.is_dir() and not folder.is_symlink():
@@ -671,8 +698,8 @@ def clean_tournament(job):
 
 
 class TournamentJob(Job):
-    def __init__(self, row, calibration, naming, compact=False, lovat=False):
-        self.compact, self.lovat = compact, lovat
+    def __init__(self, row, calibration, naming, compact=False):
+        self.compact = compact
         self.row, self.calibration, self.naming = row, calibration, naming
         name = row["name"]
         source = "https://www.youtube.com/watch?v=" + row["video"]
@@ -682,13 +709,10 @@ class TournamentJob(Job):
 
     def settings(self):
         return dict(row=self.row, calibration=self.calibration, naming=self.naming,
-                    compact=self.compact, lovat=self.lovat)
+                    compact=self.compact)
 
     def iter_steps(self):
-        if self.lovat:
-            import lovat_ocr
-            if not lovat_ocr.BINARY.is_file() or not lovat_ocr.TEMPLATE.is_file():
-                raise ValueError("Missing local Lovat OCR installation.")
+        require_ocr()
         if match_dir(self.name).exists():
             raise ValueError("Match folder already exists. Restart with a new attempt.")
         if shutil.disk_usage(ROOT).free < 2 * 1024**3:
@@ -710,14 +734,6 @@ class TournamentJob(Job):
         if (d / "calibration.json").exists():
             raise ValueError("Camera already configured. Continue this match manually.")
         (d / "official.json").write_text(json.dumps(self.row["official"]))
-        if self.lovat:
-            cmd = [python(), "-u", "lovat_ocr.py", rel(d), self.row["key"], self.row["video"],
-                   *self.row["blue"], *self.row["red"]]
-            self.steps.append(dict(title="Read Lovat fuel counters", cmd=cmd, status="pending",
-                                   started=None, ended=None))
-            yield self.steps[-1]
-            if self.cancelled:
-                return
         shutil.copyfile(ROOT / self.calibration, d / "calibration.json")
         scout = plan_scout(self.name, dict(self.row, naming=self.naming))
         self.meta.update(scout.meta)
@@ -751,12 +767,9 @@ def tournament(body, start=False):
             raise ValueError("Match availability changed. Preview the event again.")
         if free < 2:
             raise ValueError("Free at least 2 GiB before starting.")
-        import lovat_ocr
-        lovat = body.get("lovat") is True
-        if lovat and not (lovat_ocr.BINARY.is_file() and lovat_ocr.TEMPLATE.is_file()):
-            raise ValueError("Install the Lovat service and template in bin/lovat first.")
+        require_ocr()
         jobs = [TournamentJob(r, calibration, body.get("naming", "standard"),
-                              body.get("compact") is True, lovat) for r in eligible]
+                              body.get("compact") is True) for r in eligible]
         for job in jobs:
             QUEUE.add(job)
         try:
