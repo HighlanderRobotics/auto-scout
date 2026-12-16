@@ -25,6 +25,13 @@ No API key or account is needed. To update, run the installer from a newer relea
 3. Ask Claude: *"Set up this project and download the match video."*
 4. Then ask: *"Show me the labeled tracking video for the 30-second clip."*
 
+## Automated checks
+
+GitHub Actions runs on pull requests and pushes to main. The Linux job checks the
+desktop JavaScript, starts the portable OCR engine and runs the Python tests,
+including a CPU pass through the frozen encoder. The macOS job compiles both
+Vision readers. See [local test setup](DETAILS.md#continuous-integration).
+
 ## Desktop app
 
 **Auto Scout** is a desktop app for making and viewing the 2D auto-path maps without the terminal.

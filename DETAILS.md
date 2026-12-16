@@ -766,6 +766,30 @@ A separate CPU RapidOCR check on 16 one-second Glendale QM8 overlay frames recov
 both rosters on all 16 and both scores on 10. The 360-crop sample yielded 66 distinct
 roster hits after retry. This check does not measure accuracy or RTX performance.
 
+## Continuous integration
+
+The workflow in `.github/workflows/ci.yml` uses read-only repository permissions.
+It runs on all pull requests, including those between stacked branches, on pushes
+to main and on manual dispatch. Installation downloads packages. The test suite
+needs no match footage, credentials or hosted model calls. The encoder smoke test
+uses random weights, so it exercises tensor shapes and inference mode without
+downloading a pretrained checkpoint. Accuracy testing still needs match replays.
+
+To reproduce the Linux checks in a Python 3.12 virtual environment with Node installed,
+run these commands from the repository root.
+
+```sh
+python -m pip install -r requirements-ci.txt
+python -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+python -m pip check
+python -c "import torchvision, local_ocr; assert local_ocr.backend() == 'rapid'; local_ocr._rapid()"
+node --check app/ui/app.js
+python -m unittest discover -v
+```
+
+The macOS job builds `read_overlay_tokens.swift` and `read_team_numbers.swift`
+with `swiftc -O`. It does not package or publish a release.
+
 ## Frozen appearance
 
 Choose **Fast · no retraining** in either desktop workflow, or run the following in

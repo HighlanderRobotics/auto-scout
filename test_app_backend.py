@@ -2,6 +2,7 @@ import json
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 from pathlib import Path
 
@@ -13,10 +14,21 @@ class PlanJobTests(unittest.TestCase):
     BASE = {"match": "configs/identity_einstein_f1.json", "video": "einstein_final_1.mp4",
             "calibration": "configs/einstein_final1_camera_v2.json", "start": 5.5, "duration": 20}
 
+    def setUp(self):
+        # Planning validates paths but never decodes the video or invokes the detector.
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name).resolve()
+        (root / "configs").mkdir()
+        for key in ("match", "calibration", "video"):
+            (root / self.BASE[key]).touch()
+        paths = patch.multiple(B, ROOT=root, RUNS=root / "runs", LOGS=root / "logs")
+        paths.start()
+        self.addCleanup(paths.stop)
+
     def plan(self, **kw):
         return B.plan_job({**self.BASE, **kw})
 
-    @unittest.skipUnless((B.ROOT / "einstein_final_1.mp4").is_file(), "video not present")
     def test_full_run_has_four_steps(self):
         job = self.plan(name="unit_test_never_created_xyz")
         self.assertEqual([s["title"] for s in job.steps], ["Track robots and read bumpers", "Name every robot",
@@ -30,11 +42,16 @@ class PlanJobTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             B.plan_job({**self.BASE, "name": "ok_name", "match": "../../etc/passwd"})
 
-    @unittest.skipUnless((B.ROOT / "einstein_final_1.mp4").is_file(), "video not present")
     def test_existing_output_folder_refused(self):
-        existing = next(m["name"] for m in B.list_maps())
-        with self.assertRaises(ValueError):
-            self.plan(name=existing[:-4] if existing.endswith("_map") else existing, reuse="")
+        (B.RUNS / "existing_map").mkdir(parents=True)
+        with self.assertRaisesRegex(ValueError, "already exists"):
+            self.plan(name="existing", reuse="")
+
+    def test_frozen_mode_applies_to_both_naming_steps(self):
+        job = self.plan(name="frozen_example", naming="frozen")
+        for step in job.steps[:2]:
+            self.assertEqual(step["cmd"][-2:], ["--appearance", "frozen"])
+            self.assertNotIn("--metric-steps", step["cmd"])
 
 
 class ShareZipTests(unittest.TestCase):
