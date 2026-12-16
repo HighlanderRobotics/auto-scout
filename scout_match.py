@@ -135,10 +135,34 @@ def find_auto_start(rows):
 
 def download(source, target):
     if re.match(r"https?://", source):
-        log(f"downloading {source}")
-        subprocess.run([sys.executable, "-m", "yt_dlp", "-f", "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[height<=1080]",
-                        "--merge-output-format", "mp4", "--ffmpeg-location", ffmpeg(), "--no-playlist",
-                        "--newline", "-o", str(target), source], check=True)
+        match = re.fullmatch(r"https://www\.youtube\.com/watch\?v=([A-Za-z0-9_-]{11})", source)
+        if match and not target.exists():
+            staged = ROOT / "runs" / "event-downloads" / (match[1] + ".mp4")
+            if staged.is_file() and not staged.is_symlink() and (ffprobe_duration(staged) or 0) > 0:
+                log(f"using staged video {staged.name}")
+                staged.replace(target)
+                return
+
+        cmd = [sys.executable, "-m", "yt_dlp", "-f",
+               "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[height<=1080]",
+               "--merge-output-format", "mp4", "--ffmpeg-location", ffmpeg(), "--no-playlist",
+               "--socket-timeout", "25", "--retries", "3", "--fragment-retries", "3",
+               "--retry-sleep", "http:exp=2:15", "--newline", "-o", str(target), source]
+        for attempt in range(2):
+            log(f"downloading {source}")
+            transient = auth = False
+            with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                  text=True, errors="replace") as proc:
+                for line in proc.stdout:
+                    print(line, end="", flush=True)
+                    transient |= bool(re.search(r"HTTP Error (403|408|5\d\d)|timed out|connection reset|incomplete read", line, re.I))
+                    auth |= "sign in" in line.lower()
+            if not proc.returncode:
+                return
+            if auth or not transient or attempt:
+                raise subprocess.CalledProcessError(proc.returncode, cmd)
+            log("Transfer interrupted. Refreshing video URL in 20 seconds.")
+            time.sleep(20)
     else:
         src = Path(source).expanduser().resolve()
         if not src.is_file():

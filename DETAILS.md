@@ -768,6 +768,13 @@ roster hits after retry. This check does not measure accuracy or RTX performance
 
 ## Tournament scouting
 
+Video preparation makes one fresh downloader attempt after 20 seconds for
+transient HTTP or connection failures. Sign-in prompts stop that job immediately.
+For manual recovery, place a complete MP4 in `runs/event-downloads/<YouTube ID>.mp4`
+before retrying. A canonical YouTube watch URL with that ID consumes the file
+after a duration check. The file moves into the match and follows compact
+cleanup rules, so stage a copy if you need to keep the original.
+
 The desktop preview accepts a TBA v3 event matches array. A chosen file takes
 precedence over `runs/events/EVENT.json`, followed by a live request using the
 process environment variable `TBA_AUTH_KEY`. Credentials stay on the backend.
