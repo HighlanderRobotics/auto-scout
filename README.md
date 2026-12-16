@@ -206,6 +206,19 @@ exported files stay unchanged. See [tracking tests](DETAILS.md#tracking-recovery
 
 Details, commands for a new match, and all scores: [DETAILS.md](DETAILS.md#consistent-team-identity-2026-12-12).
 
+## Tournament heatmaps
+
+Open **Heatmaps** to see where robots spend time. Choose an event and team,
+then select a match for the individual path. Use **Path** or **Both** and
+enable **Include estimated positions** to see hidden travel in orange.
+The page checks for new maps every 30 seconds while open and playback is
+paused. Switch between auto, teleop and the full match, hover over a location
+to see total seconds, or export the current selection as PNG or CSV.
+
+For a standalone interactive copy, run
+`.venv/bin/python heatmaps.py --runs runs --event 2026cagle --out runs/glendale-heatmaps.html`.
+[Coverage and weighting](DETAILS.md#tournament-heatmaps)
+
 ## Full-field fuel replay
 
 Choose **Track fuel · full field** on a calibrated match with the original video.

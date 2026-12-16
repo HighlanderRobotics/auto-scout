@@ -811,6 +811,33 @@ The remaining 298 appearances need review, including 63 with no auto path.
 This sample favors visible home-zone routes and does not validate the identity
 of the robots. Earlier reports do not gain the new field filter retroactively.
 
+## Tournament heatmaps
+
+The Heatmaps page at /heatmaps reads /api/heatmaps and refreshes every
+30 seconds between playbacks. It uses team paths in TBA-keyed 2026 map
+folders, with one readable attempt per scheduled match, newest first.
+A revision check avoids transferring unchanged data. Per-run conversions
+are cached in memory by path, modification time and size. Reopen the app
+if only a supporting calibration or prediction folder changes. The command
+in README creates a standalone snapshot with no server dependency.
+
+Heat is cumulative robot-seconds inside a 24-inch radius on a two-inch
+grid. The color maximum is local to the selection. Comparing two exports
+requires reading their legends. Sample weights use the recorded frame
+rate. At most one point per tick earns time, prioritizing direct, recovered
+and then estimated positions. Extra vertices keep the path around obstacles
+without extra occupancy. Unknown time is the recorded duration less all
+three categories, including any categories currently switched off. Red
+paths rotate 180 degrees in the own-wall view. The broadcast view keeps
+blue at left. Full match includes the three seconds between auto and teleop.
+
+The Glendale snapshot contains 73 matches, 438 roster appearances and 37
+teams. Six auto-only maps (QM7–12) were expanded from existing full-match
+predictions and calibration after checking the start and roster. The
+original maps are untouched. Team 8033 in QM71 had 125.4 seconds tracked,
+14.8 recovered, 10.6 estimated and 12.2 unknown. These durations describe
+coverage. The heatmap cannot confirm robot identity or defensive intent.
+
 ## Full-field fuel replay
 
 Run `.venv/bin/python fuel_tracks.py matches/2026cagle_qm12b --out runs/2026cagle_qm12b_balls`.
