@@ -1,4 +1,4 @@
-"""Run a private localhost instance of Lovat's optional native scoreboard reader."""
+"""Run a private localhost instance of Lovat's native scoreboard reader."""
 import http.client
 import json
 import os
@@ -14,6 +14,56 @@ import tempfile
 TOOLS = Path(__file__).resolve().parent / "bin" / "lovat"
 BINARY = TOOLS / ("lovat-ocr-service.exe" if os.name == "nt" else "lovat-ocr-service")
 TEMPLATE = TOOLS / "scoreboard-2026-casnf.json"
+
+
+UPLOAD_LIMIT = 96 * 1024**2
+
+
+def _stamp(source):
+    stat = source.stat()
+    return dict(size=stat.st_size, modified=stat.st_mtime_ns, version=1)
+
+
+def shared_overlay(cmd, video, folder):
+    """Use the existing overlay decode to prepare Lovat's one-frame-per-second input."""
+    if video.stat().st_size <= UPLOAD_LIMIT or not TEMPLATE.is_file() or not BINARY.is_file():
+        subprocess.run(cmd, check=True)
+        return
+    # The supported California layout has all its OCR boxes in the top 180 rows.
+    if json.loads(TEMPLATE.read_text()).get("version") != "first-2026-casnf-v1":
+        subprocess.run(cmd, check=True)
+        return
+    stamp = _stamp(video)
+    with tempfile.TemporaryDirectory(dir=folder) as tmp:
+        stream = Path(tmp) / "scoreboard.mp4"
+        # Keep the sampling phase of the former 10 Hz intermediate. Blank the
+        # field below the scoreboard, retaining the normalized crop coordinates.
+        output = ["-map", "0:v:0", "-an", "-vf",
+                  "fps=10,fps=1,scale=1280:720,crop=1280:180:0:0,pad=1280:720:0:0",
+                  "-c:v", "libx264", "-preset", "ultrafast", "-crf", "0", str(stream)]
+        try:
+            subprocess.run(cmd + output, check=True)
+        except subprocess.CalledProcessError:
+            print("Combined preparation failed. Retrying overlay alone.", flush=True)
+            subprocess.run(cmd, check=True)
+            return
+        if 0 < stream.stat().st_size <= UPLOAD_LIMIT:
+            stamp["stream_bytes"] = stream.stat().st_size
+            stream.replace(folder / "lovat_input.mp4")
+            (folder / "lovat_input.json").write_text(json.dumps(stamp))
+
+
+def prepared_input(folder):
+    source = folder / "video.mp4"
+    stream = folder / "lovat_input.mp4"
+    try:
+        saved = json.loads((folder / "lovat_input.json").read_text())
+        size = stream.stat().st_size
+        if 0 < size <= UPLOAD_LIMIT and saved == dict(_stamp(source), stream_bytes=size):
+            return stream
+    except (OSError, ValueError):
+        pass
+    return None
 
 
 def extract(video, teams, title):
@@ -77,23 +127,43 @@ def extract(video, teams, title):
             service.wait()
 
 
-def run(folder, key, video_id, teams):
-    meta = json.loads((folder / "match.json").read_text())
+def extract_original(folder, teams, title):
     from scout_match import ffmpeg
     with tempfile.TemporaryDirectory(dir=folder) as tmp:
         video = folder / "video.mp4"
-        if video.stat().st_size > 96 * 1024**2:
+        if video.stat().st_size > UPLOAD_LIMIT:
             # Native upload limit is 96 MiB. Leave the original video untouched.
             small = Path(tmp) / "scoreboard.mp4"
             subprocess.run([ffmpeg(), "-v", "error", "-i", str(video), "-an", "-vf",
                             "fps=10,scale=1280:720", "-c:v", "libx264", "-preset", "veryfast",
                             "-crf", "18", "-maxrate", "2500k", "-bufsize", "4M", str(small)], check=True)
             video = small
-        if video.stat().st_size > 96 * 1024**2:
+        if video.stat().st_size > UPLOAD_LIMIT:
             raise ValueError("Video too long for the Lovat OCR service")
-        result = extract(video, teams, meta["title"])
+        return extract(video, teams, title)
+
+
+def run(folder, key, video_id, teams):
+    title = json.loads((folder / "match.json").read_text())["title"]
+    stream = prepared_input(folder)
+    result = None
+    if stream:
+        print("Reading prepared 1 Hz scoreboard stream", flush=True)
+        try:
+            result = extract(stream, teams, title)
+            if not any("redPoints" in obs for obs in result["observations"]):
+                result = None
+        except (OSError, ValueError, RuntimeError, http.client.HTTPException) as exc:
+            print(f"Prepared stream failed ({exc}). Retrying original.", flush=True)
+    mode = "shared" if result is not None else "original"
+    if result is None:
+        result = extract_original(folder, teams, title)
+    result["inputMode"] = mode
     result.update(matchKey=key, videoKey=video_id)
     (folder / "lovat.json").write_text(json.dumps(result))
+    if stream:
+        stream.unlink(missing_ok=True)
+        (folder / "lovat_input.json").unlink(missing_ok=True)
     print("Lovat samples", {k: len(v) for k, v in result["channels"].items()})
 
 

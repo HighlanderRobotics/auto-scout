@@ -23,6 +23,20 @@ from consistent_ids import ROOT, crop_box, frame_files, log
 SIZE = (128, 160)  # (height, width) of the network input
 
 
+def allocate_crops(tracks):
+    """Share decoded frames when bounded by 384 MiB. Otherwise use the streaming path."""
+    count = sum(len(frame["robots"]) for frame in tracks["frames"])
+    shape = (count, SIZE[0] + 12, SIZE[1] + 16, 3)
+    if not count or np.prod(shape) > 384 * 1024**2:
+        return None
+    return np.empty(shape, dtype=np.uint8)
+
+
+def appearance_crop(image, box):
+    c = crop_box(image, box, pad=0.1)
+    return cv2.cvtColor(cv2.resize(c, (SIZE[1] + 16, SIZE[0] + 12)), cv2.COLOR_BGR2RGB)
+
+
 def _crops(cfg, tracks):
     by_name = {p.name: p for _, p in frame_files(cfg)}
     for frame in tracks["frames"]:
@@ -32,8 +46,7 @@ def _crops(cfg, tracks):
         if image is None:
             raise ValueError(f"Could not decode {frame['frame']}")
         for robot in frame["robots"]:
-            c = crop_box(image, robot["box"], pad=0.1)
-            yield cv2.cvtColor(cv2.resize(c, (SIZE[1] + 16, SIZE[0] + 12)), cv2.COLOR_BGR2RGB)
+            yield appearance_crop(image, robot["box"])
 
 
 def load_crops(cfg, tracks):
@@ -77,7 +90,7 @@ def normalize_frozen(raw, tracks):
     return _unit(nearby + .25 * x)
 
 
-def frozen_features(cfg, tracks, device, chunk=128):
+def frozen_features(cfg, tracks, device, chunk=128, crops=None):
     """One pass over bounded batches. Pool the upper and lower robot separately."""
     from itertools import islice
     import torch
@@ -94,7 +107,7 @@ def frozen_features(cfg, tracks, device, chunk=128):
     net.eval().requires_grad_(False).to(device)
     mean = torch.tensor([.485, .456, .406], device=device).view(1, 3, 1, 1)
     std = torch.tensor([.229, .224, .225], device=device).view(1, 3, 1, 1)
-    crops = _crops(cfg, tracks)
+    crops = _crops(cfg, tracks) if crops is None else iter(crops)
     batches = []
     last = time.monotonic()
     with torch.inference_mode():
@@ -110,7 +123,7 @@ def frozen_features(cfg, tracks, device, chunk=128):
     return normalize_frozen(np.concatenate(batches), tracks)
 
 
-def prepare(cfg, tracks, out, device="auto", mode=None, steps=None):
+def prepare(cfg, tracks, out, device="auto", mode=None, steps=None, crops=None):
     """Reuse a matching archive on the solve step, including legacy untagged archives."""
     if mode not in (None, "train", "frozen"):
         raise ValueError(f"Unknown appearance mode: {mode}")
@@ -129,9 +142,9 @@ def prepare(cfg, tracks, out, device="auto", mode=None, steps=None):
                 raise ValueError("Detection count differs from cached features. Use a new run.")
             return features
     if mode != "frozen":
-        return train(cfg, tracks, out, device, steps=steps or 1200)
+        return train(cfg, tracks, out, device, steps=steps or 1200, crops=crops)
     start = time.monotonic()
-    features = frozen_features(cfg, tracks, device)
+    features = frozen_features(cfg, tracks, device, crops=crops)
     tmp = out / "metric_embeddings.tmp.npz"
     np.savez(tmp, features=features, mode="frozen")
     metadata = dict(mode="frozen", encoder="ResNet18_IMAGENET1K_V1", input=SIZE,
@@ -170,18 +183,23 @@ class Net:
         return np.concatenate(out)
 
 
+_LEVELS = np.arange(256, dtype=np.float32)
+
+
 def augment(crop, rng):
     h, w = SIZE
     y, x = rng.randint(0, crop.shape[0] - h), rng.randint(0, crop.shape[1] - w)
     c = crop[y:y + h, x:x + w]
     if rng.random() < .5:
-        c = c[:, ::-1]
+        c = cv2.flip(c, 1)
     if rng.random() < .8:  # brightness/contrast only: hue identifies bumpers and robot colors
-        c = np.clip(c.astype(np.float32) * rng.uniform(.75, 1.25) + rng.uniform(-20, 20), 0, 255).astype(np.uint8)
+        # Compute the exact transform once per uint8 value rather than per pixel.
+        table = np.clip(_LEVELS * rng.uniform(.75, 1.25) + rng.uniform(-20, 20), 0, 255).astype(np.uint8)
+        c = cv2.LUT(c, table)
     return np.ascontiguousarray(c)
 
 
-def train(cfg, tracks, out, device="auto", steps=1200, seed=0, positive_window_s=3.0, log_every=30):
+def train(cfg, tracks, out, device="auto", steps=1200, seed=0, positive_window_s=3.0, log_every=30, crops=None):
     import torch
     if device == "auto":
         device = "mps" if torch.backends.mps.is_available() else "cpu"
@@ -189,7 +207,8 @@ def train(cfg, tracks, out, device="auto", steps=1200, seed=0, positive_window_s
     if target.exists():
         return np.load(target)["features"]
     rng = random.Random(seed); torch.manual_seed(seed)
-    crops = load_crops(cfg, tracks)
+    if crops is None:
+        crops = load_crops(cfg, tracks)
     det = []  # (track, t, frame position) per crop, same order as crops
     for fi, frame in enumerate(tracks["frames"]):
         for robot in frame["robots"]:
@@ -226,8 +245,7 @@ def train(cfg, tracks, out, device="auto", steps=1200, seed=0, positive_window_s
         logits = za @ zp.T / temperature
         # Only same-frame others are valid negatives; mask the rest out (they may be the same robot).
         eye = torch.eye(len(za), device=device, dtype=torch.bool)
-        valid = same_frame | eye
-        logits = logits.masked_fill(~valid, -1e4)
+        logits = logits.masked_fill(~same_frame, -1e4)
         loss = torch.nn.functional.cross_entropy(logits, torch.arange(len(za), device=device))
         logits2 = (za @ za.T / temperature).masked_fill(~same_frame | eye, -1e4)
         # Symmetric anchor-vs-anchor term spreads robots in one frame apart.

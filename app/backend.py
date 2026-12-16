@@ -66,7 +66,7 @@ def list_calibrations():
             c = json.loads(p.read_text())
         except (OSError, ValueError):
             continue
-        if "image_points" in c:
+        if "image_points" in c and "translations" not in c:
             name = c.get("name", p.stem) if p.parent.parent != MATCHES else f"{p.parent.name} (clicked)"
             out.append({"path": rel(p), "name": name, "landmarks": len(c["image_points"])})
     return out
@@ -117,6 +117,24 @@ def read_json(path):
 
 # ---------------------------------------------------------------- jobs
 
+def wait_for_step(proc, tournament, log):
+    """Tie the macOS idle-sleep assertion to this worker, including on cancellation."""
+    guard = None
+    if tournament and sys.platform == "darwin":
+        try:
+            guard = subprocess.Popen(["/usr/bin/caffeinate", "-i", "-w", str(proc.pid)],
+                                     stdout=log, stderr=subprocess.STDOUT)
+        except OSError as exc:
+            print(f"Cannot prevent idle sleep: {exc}", file=log, flush=True)
+    try:
+        return proc.wait()
+    finally:
+        if guard is not None:
+            if guard.poll() is None:
+                guard.terminate()
+            guard.wait()
+
+
 class Job:
     def __init__(self, name, steps, meta):
         self.id = uuid.uuid4().hex[:10]
@@ -158,7 +176,7 @@ class Job:
                 log.flush()
                 with self.lock:
                     self.proc = subprocess.Popen(step["cmd"], cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT)
-                code = self.proc.wait()
+                code = wait_for_step(self.proc, self.meta.get("event"), log)
                 step["ended"] = time.time()
                 if self.cancelled:
                     step["status"] = "cancelled"
@@ -734,7 +752,9 @@ class TournamentJob(Job):
         if (d / "calibration.json").exists():
             raise ValueError("Camera already configured. Continue this match manually.")
         (d / "official.json").write_text(json.dumps(self.row["official"]))
-        shutil.copyfile(ROOT / self.calibration, d / "calibration.json")
+        from camera_shift import align
+        calibration = align(ROOT / self.calibration, d)
+        (d / "calibration.json").write_text(json.dumps(calibration, indent=2))
         scout = plan_scout(self.name, dict(self.row, naming=self.naming))
         self.meta.update(scout.meta)
         if self.compact:

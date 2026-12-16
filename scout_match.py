@@ -101,7 +101,11 @@ def read_overlay(video, workdir, fps=1.0, start=None, duration=None, tag="o"):
     if duration is not None:
         cmd += ["-t", f"{duration:.3f}"]
     cmd += ["-vf", f"fps={fps},scale=1920:1080,crop=1120:230:400:0", "-q:v", "3", str(crops / "o_%05d.jpg")]
-    subprocess.run(cmd, check=True)
+    if start is None and duration is None and fps == 1.0 and tag == "o":
+        from lovat_ocr import shared_overlay
+        shared_overlay(cmd, Path(video), workdir)
+    else:
+        subprocess.run(cmd, check=True)
     n = len(list(crops.glob("*.jpg")))
     import local_ocr
     log(f"reading the overlay in {n} images with {local_ocr.backend()}")

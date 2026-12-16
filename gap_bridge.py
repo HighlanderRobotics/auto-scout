@@ -12,6 +12,7 @@ that skip too much, and boxes two teams both want are rejected. Local only; no t
 writes RUN/predictions_bridged/ and RUN/gap_bridge.json; score it with score_identity.py.
 """
 import argparse
+import hashlib
 import json
 import shutil
 from collections import defaultdict
@@ -19,7 +20,7 @@ from pathlib import Path
 
 import cv2
 
-from consistent_ids import bumper_alliance, crop_box, load_match
+from consistent_ids import detector_candidates, load_match
 
 
 def iou(a, b):
@@ -51,12 +52,20 @@ def detect(model, image_path, crop, imgsz, conf, device):
     x1, y1, x2, y2 = crop
     image = cv2.imread(str(image_path))
     r = model.predict(image[y1:y2, x1:x2], conf=conf, imgsz=imgsz, verbose=False, device=device)[0]
-    out = []
-    for b, c in zip(r.boxes.xyxy.tolist(), r.boxes.conf.tolist()):
-        box = [b[0] + x1, b[1] + y1, b[2] + x1, b[3] + y1]
-        alliance, share = bumper_alliance(crop_box(image, box))
-        out.append({"box": box, "confidence": float(c), "alliance": alliance, "share": share})
-    return out
+    return detector_candidates(image, crop, r.boxes.data[:, :5].cpu().tolist())
+
+
+def cached_candidates(tracklets, cfg, weights, min_conf):
+    """Reject stale, incompatible or less sensitive detection passes."""
+    info = tracklets.get("detector", {})
+    if (info.get("crop") != cfg["crop"] or info.get("imgsz") != 960
+            or info.get("frames") != str(Path(cfg["frames"]).resolve())
+            or min_conf < info.get("conf", 1.0)
+            or not weights.is_file()
+            or tracklets.get("weights_sha256") != hashlib.sha256(weights.read_bytes()).hexdigest()):
+        return {}
+    return {frame["frame"]: [c for c in frame["detections"] if c["confidence"] > min_conf]
+            for frame in tracklets["frames"] if "detections" in frame}
 
 
 def color_ok(c, alliance, p):
@@ -106,7 +115,8 @@ def main():
     ap.add_argument("--min-gap-s", type=float, default=0.3)
     ap.add_argument("--max-gap-s", type=float, default=4.0)
     ap.add_argument("--min-coverage", type=float, default=0.4, help="share of gap frames the chain must fill")
-    ap.add_argument("--device", default="mps")
+    ap.add_argument("--device", default=None)
+    ap.add_argument("--redetect", action="store_true", help="Ignore saved pre-tracker boxes")
     a = ap.parse_args()
     cfg = load_match(a.match)
     p = {"max_speed_px_s": 900, "margin_px": 160, "max_area_ratio": 2.5, "max_skip": 3, "skip_penalty": 0.05,
@@ -114,7 +124,8 @@ def main():
     alliance_of = {t: side for side in ("red", "blue") for t in cfg.get(side, [])}
     src, dst = a.run / a.predictions_name, a.run / a.out_name
     frames = {int(f.stem[2:]): json.loads(f.read_text()) for f in sorted(src.glob("f_*.json"))}
-    weights = a.weights or Path(json.loads((a.run / "tracklets.json").read_text())["weights"])
+    tracklets = json.loads((a.run / "tracklets.json").read_text())
+    weights = a.weights or Path(tracklets["weights"])
     fps = cfg["fps"]
 
     # Each team's visible sightings in frame order, and the gaps between them.
@@ -130,16 +141,25 @@ def main():
                 gaps.append((team, (f0, b0), (f1, b1)))
     print(f"{len(gaps)} gaps of {a.min_gap_s}-{a.max_gap_s} s across {len(seen)} teams", flush=True)
 
-    from ultralytics import YOLO
-    model = YOLO(str(weights))
+    cache = {} if a.redetect or a.device or a.weights else cached_candidates(tracklets, cfg, weights, a.min_conf)
+    model = None
     raw = {}
     need = sorted({f for _, (f0, _), (f1, _) in gaps for f in range(f0 + 1, f1)})
     for k, f in enumerate(need):
-        boxes = detect(model, Path(cfg["frames"]) / frames[f]["frame"], cfg["crop"], 960, a.min_conf, a.device)
+        name = frames[f]["frame"]
+        boxes = cache.get(name)
+        if boxes is None:
+            if model is None:
+                from ultralytics import YOLO
+                import torch
+                model = YOLO(str(weights))
+                device = a.device or ("cuda" if torch.cuda.is_available() else
+                                      "mps" if torch.backends.mps.is_available() else "cpu")
+            boxes = detect(model, Path(cfg["frames"]) / name, cfg["crop"], 960, a.min_conf, device)
         taken = [r["box"] for r in frames[f]["robots"]]
         raw[f] = [c for c in boxes if all(iou(c["box"], t) < p["overlap_iou"] for t in taken)]
         if k % 25 == 0:
-            print(f"detected {k + 1}/{len(need)} gap frames", flush=True)
+            print(f"checked {k + 1}/{len(need)} gap frames", flush=True)
 
     proposals = []
     for team, start, end in gaps:
