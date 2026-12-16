@@ -284,8 +284,14 @@ def load_keyframes(folder):
 
 def solve(cfg, out, tracks, keyframes_dir=None, params=None, features_name="metric_embeddings.npz",
           predictions_name="predictions"):
-    p = dict(PARAMS, **(params or {}))
-    features = np.load(out / features_name)["features"]
+    with np.load(out / features_name) as archive:
+        features = archive["features"]
+        frozen = "mode" in archive and str(archive["mode"]) == "frozen"
+    # Centered frozen features have smaller cosines than the contrastively trained head.
+    p = PARAMS.copy()
+    if frozen:
+        p.update(bg_cos=.08, novel_cos=.15, temperature=.06)
+    p.update(params or {})
     evidence = json.loads((out / "evidence.json").read_text())
     problem = Problem(cfg, tracks, features, evidence, load_keyframes(keyframes_dir), p)
     centroids = problem.seed_centroids()

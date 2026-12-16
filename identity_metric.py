@@ -1,4 +1,7 @@
-"""Per-match robot appearance embedding, learned with no labels from the match's own tracklets.
+"""Robot appearance from a frozen encoder or the original per-match training loop.
+
+In frozen mode the network runs only in evaluation mode. The solver still builds
+team centroids from current detections. Training mode uses the following pairs.
 
 Positives: two crops of the same tracklet a few seconds apart (one robot).
 Negatives: crops of other tracklets visible in the SAME frame (certainly different robots).
@@ -20,17 +23,123 @@ from consistent_ids import ROOT, crop_box, frame_files, log
 SIZE = (128, 160)  # (height, width) of the network input
 
 
-def load_crops(cfg, tracks):
+def _crops(cfg, tracks):
     by_name = {p.name: p for _, p in frame_files(cfg)}
-    crops = []
     for frame in tracks["frames"]:
         if not frame["robots"]:
             continue
         image = cv2.imread(str(by_name[frame["frame"]]))
+        if image is None:
+            raise ValueError(f"Could not decode {frame['frame']}")
         for robot in frame["robots"]:
             c = crop_box(image, robot["box"], pad=0.1)
-            crops.append(cv2.cvtColor(cv2.resize(c, (SIZE[1] + 16, SIZE[0] + 12)), cv2.COLOR_BGR2RGB))
-    return np.stack(crops)
+            yield cv2.cvtColor(cv2.resize(c, (SIZE[1] + 16, SIZE[0] + 12)), cv2.COLOR_BGR2RGB)
+
+
+def load_crops(cfg, tracks):
+    return np.stack(list(_crops(cfg, tracks)))
+
+
+def _unit(x):
+    return x / np.maximum(1e-7, np.linalg.norm(x, axis=1, keepdims=True))
+
+
+def normalize_frozen(raw, tracks):
+    """Suppress changes within a track (lighting, angle), then smooth nearby views."""
+    from scipy.linalg import solve_triangular
+
+    groups = defaultdict(list)
+    count = 0
+    for frame in tracks["frames"]:
+        for robot in frame["robots"]:
+            groups[robot["track"]].append((count, frame["t"]))
+            count += 1
+    if count != len(raw) or not count:
+        raise ValueError("Expected one feature row per detection and at least one detection")
+    x = _unit(np.sqrt(raw))
+    x = _unit(x - x.mean(0))
+    residual = x.copy()
+    for group in groups.values():
+        ids = [k for k, _ in group]
+        residual[ids] -= x[ids].mean(0)
+    # A regularized within-track covariance, computed once without OCR or team labels.
+    # The diagonal floor keeps a short or nearly constant clip well conditioned.
+    covariance = (residual.T @ residual) / count
+    covariance += np.eye(x.shape[1], dtype=x.dtype) / x.shape[1]
+    x = _unit(solve_triangular(np.linalg.cholesky(covariance), x.T, lower=True).T)
+    nearby = np.empty_like(x)
+    for group in groups.values():
+        ids, times = map(np.asarray, zip(*sorted(group, key=lambda pair: pair[1])))
+        lo = np.searchsorted(times, times - 1.0)
+        hi = np.searchsorted(times, times + 1.0, side="right")
+        for k, first, stop in zip(ids, lo, hi):
+            nearby[k] = x[ids[first:stop]].mean(0)
+    return _unit(nearby + .25 * x)
+
+
+def frozen_features(cfg, tracks, device, chunk=128):
+    """One pass over bounded batches. Pool the upper and lower robot separately."""
+    from itertools import islice
+    import torch
+    from torchvision.models import resnet18, ResNet18_Weights
+
+    if device == "auto":
+        device = "mps" if torch.backends.mps.is_available() else "cpu"
+        if torch.cuda.is_available():
+            device = "cuda"
+    log(f"Frozen ResNet18 on {device}: no training")
+    net = resnet18(weights=ResNet18_Weights.IMAGENET1K_V1)
+    net.avgpool = torch.nn.AdaptiveAvgPool2d((2, 1))
+    net.fc = torch.nn.Identity()
+    net.eval().requires_grad_(False).to(device)
+    mean = torch.tensor([.485, .456, .406], device=device).view(1, 3, 1, 1)
+    std = torch.tensor([.229, .224, .225], device=device).view(1, 3, 1, 1)
+    crops = _crops(cfg, tracks)
+    batches = []
+    last = time.monotonic()
+    with torch.inference_mode():
+        while batch := list(islice(crops, chunk)):
+            center = np.stack([c[6:6+SIZE[0], 8:8+SIZE[1]] for c in batch])
+            x = torch.as_tensor(center, device=device).permute(0, 3, 1, 2).float() / 255
+            batches.append(net((x - mean) / std).cpu().numpy())
+            if time.monotonic() - last >= 15:
+                log(f"Frozen encoder: {sum(map(len, batches))} crops")
+                last = time.monotonic()
+    if not batches:
+        raise ValueError("No detections to encode")
+    return normalize_frozen(np.concatenate(batches), tracks)
+
+
+def prepare(cfg, tracks, out, device="auto", mode=None, steps=None):
+    """Reuse a matching archive on the solve step, including legacy untagged archives."""
+    if mode not in (None, "train", "frozen"):
+        raise ValueError(f"Unknown appearance mode: {mode}")
+    target = out / "metric_embeddings.npz"
+    if steps is not None:
+        if mode == "frozen" or steps <= 0:
+            raise ValueError("Training steps must be positive and require training mode")
+        mode = "train"
+    if target.exists():
+        with np.load(target) as archive:
+            stored = str(archive["mode"]) if "mode" in archive else "train"
+            if mode is not None and mode != stored:
+                raise ValueError(f"Cached {stored} appearance in {out}. Use a new run for {mode}.")
+            features = archive["features"]
+            if len(features) != sum(len(frame["robots"]) for frame in tracks["frames"]):
+                raise ValueError("Detection count differs from cached features. Use a new run.")
+            return features
+    if mode != "frozen":
+        return train(cfg, tracks, out, device, steps=steps or 1200)
+    start = time.monotonic()
+    features = frozen_features(cfg, tracks, device)
+    tmp = out / "metric_embeddings.tmp.npz"
+    np.savez(tmp, features=features, mode="frozen")
+    metadata = dict(mode="frozen", encoder="ResNet18_IMAGENET1K_V1", input=SIZE,
+                    steps=0, seconds=round(time.monotonic() - start, 3))
+    (out / "metric_config.json").write_text(json.dumps(metadata, indent=1))
+    tmp.replace(target)
+    log(f"Frozen encoder: {len(features)} crops in {metadata['seconds']} s")
+    return features
 
 
 class Net:
