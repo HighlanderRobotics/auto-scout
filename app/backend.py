@@ -503,7 +503,9 @@ def plan_scout(name, body):
     for p in (ids, mp, rep):
         if p.exists():
             raise ValueError(f"runs/{p.name} already exists (this match was already scouted).")
-    cfg_path = scout_match.write_config(name, blue, red, rel(d / "calibration.json"))
+    from field_guard import checked_starts
+    starts = checked_starts(body.get("start_pixels", {}), blue + red)
+    cfg_path = scout_match.write_config(name, blue, red, rel(d / "calibration.json"), start_pixels=starts)
     meta = read_json(d / "match.json")
     py, m, cal = python(), rel(cfg_path), rel(d / "calibration.json")
     steps = [("Track robots and read bumpers", [py, "-u", "consistent_ids.py", "local", "--match", m, "--out", rel_new(ids)] + naming_flags(body)),

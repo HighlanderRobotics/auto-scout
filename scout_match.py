@@ -262,7 +262,7 @@ def rel(p):
     return str(Path(p).resolve().relative_to(ROOT))
 
 
-def write_config(name, blue, red, calibration, crop=None, weights=None):
+def write_config(name, blue, red, calibration, crop=None, weights=None, start_pixels=None):
     """Match config for consistent_ids.py / gap_bridge.py / identity_paths.py."""
     d = MATCHES / name
     meta = json.loads((d / "match.json").read_text())
@@ -272,6 +272,8 @@ def write_config(name, blue, red, calibration, crop=None, weights=None):
     cfg = {"name": meta["title"], "frames": meta["frames"], "t0": meta["auto_start"], "fps": meta["fps"],
            "crop": [int(v) for v in crop], "blue": [str(t) for t in blue], "red": [str(t) for t in red],
            "weights": weights, "calibration": calibration, "video": meta["video"]}
+    if start_pixels:
+        cfg["start_pixels"] = start_pixels
     (d / "match_config.json").write_text(json.dumps(cfg, indent=2))
     meta.update({"blue": cfg["blue"], "red": cfg["red"], "calibration": calibration, "status": "ready"})
     (d / "match.json").write_text(json.dumps(meta, indent=2))
