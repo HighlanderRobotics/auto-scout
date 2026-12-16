@@ -184,9 +184,10 @@ async function pollJob() {
   if (atBottom) log.scrollTop = log.scrollHeight;
   $('#jobLogReveal').onclick = () => api('/api/reveal', {path: j.log_path}).catch(e => toast(e.message));
   $('#jobCancel').onclick = async () => { await api(`/api/jobs/${j.id}/cancel`, {}); pollJob(); };
-  $('#jobOpen').textContent = j.meta.report ? 'Open report' : j.meta.kind === 'prepare' ? 'Check teams and camera' : 'Open map';
+  $('#jobOpen').textContent = j.meta.fuel ? 'Open fuel replay' : j.meta.report ? 'Open report' : j.meta.kind === 'prepare' ? 'Check teams and camera' : 'Open map';
   $('#jobOpen').onclick = async () => {
     await refresh();
+    if (j.meta.fuel) return openPage(j.name, `/runs/${encodeURIComponent(j.meta.fuel)}/index.html`);
     if (j.meta.report) return openPage(j.name, `/runs/${encodeURIComponent(j.meta.report)}/report.html`);
     if (j.meta.kind === 'prepare') return openMatch(j.meta.scout);
     const m = state.maps.find(x => x.name === j.meta.map); if (m) openMap(m);
@@ -219,10 +220,18 @@ function renderScouts() {
       <div class="teams-line"><span class="b">${(m.blue || []).map(esc).join(' · ')}</span> &nbsp;vs&nbsp; <span class="r">${(m.red || []).map(esc).join(' · ')}</span></div>
       <span class="pill ${job ? 'running' : m.status === 'done' ? 'done' : 'queued'}">${job ? 'working…' : esc(statusWords[m.status] || m.status)}</span>
       <div class="row-actions">${m.report ? '<button class="primary" data-a="report">Open report</button>' : ''}${m.map ? '<button class="ghost" data-a="map">Path map</button>' : ''}
+      ${m.fuel ? '<button class="ghost" data-a="replay">Fuel replay</button>' : m.can_track_fuel && !job ? '<button class="ghost" data-a="fuel">Track fuel · beta</button>' : ''}
       ${!m.report && !job ? '<button class="ghost" data-a="setup">Continue setup</button>' : ''}${job ? '<button class="ghost" data-a="job">Progress</button>' : ''}</div>`;
-    el.onclick = e => {
+    el.onclick = async e => {
       const a = e.target.closest('[data-a]')?.dataset.a || (m.report ? 'report' : job ? 'job' : 'setup');
       if (a === 'report') openPage(m.title || m.name, `/runs/${encodeURIComponent(m.report)}/report.html`);
+      else if (a === 'replay') openPage(m.title || m.name, `/runs/${encodeURIComponent(m.fuel)}/index.html`);
+      else if (a === 'fuel') {
+        try {
+          const result = await api(`/api/scout/${encodeURIComponent(m.name)}/fuel`, {});
+          selectedJob = result.id; await refresh(); show('jobs');
+        } catch (err) { toast(err.message); }
+      }
       else if (a === 'map') openPage(`${m.title || m.name} · path map`, `/runs/${encodeURIComponent(m.map)}/terrain.html`, m.map);
       else if (a === 'job') { selectedJob = job.id; show('jobs'); }
       else openMatch(m.name);

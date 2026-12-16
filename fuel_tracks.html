@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Auto Scout · Fuel tracking</title>
+<style>
+*{box-sizing:border-box}body{background:#0a1220;color:#edf4ff;font:14px/1.5 system-ui;margin:0}main{max-width:1340px;margin:auto;padding:22px}
+h1,h2,p{margin:0}h1{font-size:26px;letter-spacing:-.6px}h2{font-size:15px}small,p,label{color:#adc0d7}a{color:#85dcff}
+.row{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px}section{padding:14px;background:#111f32;border:1px solid #2a3a50;border-radius:12px;margin-top:14px}
+.stage{position:relative;background:black;aspect-ratio:16/9;overflow:hidden}video,canvas{width:100%;display:block}video,#overlay{position:absolute;inset:0}#overlay{pointer-events:none}
+button,select{font:inherit;border:1px solid #42546d;border-radius:7px;background:#1a2c44;color:inherit;cursor:pointer;padding:6px 11px}
+button:hover{border-color:#80e2c5}#play{background:#7ce6c9;color:#102337;width:76px;font-weight:650}input{accent-color:#7ce6c9}#seek{flex:1;min-width:140px}
+#bars{height:80px;cursor:pointer}#clock{font-variant-numeric:tabular-nums}#stats{font-size:15px;color:#ffdb72}#controls{margin:12px 0 0}.blue{color:#77c1ff}.red{color:#ff908d}
+</style>
+<main>
+<header class="row"><div><small>AUTO SCOUT &nbsp; / &nbsp; EXPERIMENTAL</small><h1 id="title">Fuel tracking</h1></div><a href="flights.json" download>Download coordinates</a></header>
+<section>
+<div class="row" style="margin-bottom:10px"><strong id="stats"></strong><label><input id="show" type="checkbox" checked> Show paths</label><label><input id="ids" type="checkbox"> Track IDs</label><label><input id="near" type="checkbox"> Hub approaches only</label></div>
+<div class="stage"><video muted playsinline preload="auto"></video><canvas id="overlay" width="1920" height="1080"></canvas></div>
+<div class="row" id="controls"><button id="play">Play</button><button id="back" aria-label="Previous sample">−1</button><button id="next" aria-label="Next sample">+1</button><span id="clock"></span><input id="seek" type="range" min="0" step="1" aria-label="Match time">
+<select id="rate" aria-label="Speed"><option value=".25">0.25×</option><option selected value=".5">0.5×</option><option value="1">1×</option><option value="2">2×</option></select></div>
+<p id="status"></p></section>
+<section><div class="row"><h2>Descending tracks near each hub</h2><div><span class="blue" id="blue"></span> &nbsp; <span id="red" class="red"></span></div><button id="peak">Jump to busiest second</button></div>
+<canvas id="bars" width="1304" height="80" aria-label="Approaches per second"></canvas>
+<p>Select the chart to seek. Each ring follows a yellow object with a curved flight path. Dashed gates mark approximate hub locations. Tracks can split or merge in traffic. Approaches include misses and do not establish scores or shooter identity.</p></section>
+</main>
+<script>
+const data=__FLIGHTS__, $=id=>document.getElementById(id), video=document.querySelector('video');
+const colors={blue:'#72c6ff',red:'#ff8985'}, ctx=$('overlay').getContext('2d'), chart=$('bars').getContext('2d');
+const seconds=Math.ceil(data.frames/data.fps), bins={blue:Array(seconds).fill(0),red:Array(seconds).fill(0)};
+$('title').textContent=data.title+' · Fuel tracking';
+$('stats').textContent=data.flights.length+' candidate flight tracks';
+$('seek').max=data.frames-1;
+for(const f of data.flights)if(f.side)bins[f.side][Math.floor(f.approach/data.fps)]++;
+for(const side of Object.keys(colors))$(side).textContent=side.toUpperCase()+'  '+bins[side].reduce((a,b)=>a+b,0);
+const totals=bins.blue.map((v,i)=>v+bins.red[i]),peak=totals.indexOf(Math.max(...totals));
+function frame(){return Math.max(0,Math.min(data.frames-1,Math.round((video.currentTime-data.start)*data.fps)))}
+function jump(i){video.currentTime=data.start+Math.max(0,Math.min(i,data.frames-1))/data.fps;draw()}
+function draw(){
+ const i=frame();$('seek').value=i;$('clock').textContent=(i/data.fps).toFixed(2)+' s';
+ ctx.clearRect(0,0,1920,1080);
+ if($('show').checked){
+ ctx.lineWidth=3;ctx.setLineDash([8,8]);
+ for(const [side,[x,y,r]] of Object.entries(data.hubs)){ctx.strokeStyle=colors[side];ctx.strokeRect(x-r,y-45,2*r,80)}
+ ctx.setLineDash([]);ctx.font='bold 19px system-ui';
+ data.flights.forEach((f,id)=>{
+ if(i<f.start||i>f.end||($('near').checked&&!f.side))return;
+ ctx.strokeStyle=colors[f.side]||'#83ffcf';ctx.fillStyle=ctx.strokeStyle;
+ ctx.beginPath();let last;
+ for(const p of f.points){if(p[0]>i)break;if(p[0]<i-12)continue;
+ if(!last||p[0]>last[0]+1)ctx.moveTo(p[1],p[2]);else ctx.lineTo(p[1],p[2]);last=p}
+ ctx.stroke();
+ if(last&&last[0]===i){ctx.beginPath();ctx.arc(last[1],last[2],13,0,Math.PI*2);ctx.stroke();if($('ids').checked)ctx.fillText(id+1,last[1]+15,last[2])}
+ })}
+ chart.clearRect(0,0,1304,80);const w=1304/seconds,h=33/Math.max(1,...bins.blue,...bins.red);
+ for(const side of Object.keys(colors)){chart.fillStyle=colors[side];bins[side].forEach((v,j)=>chart.fillRect(j*w,40,w-2,v*h*(side==='blue'?-1:1)))}
+ chart.fillStyle='#abbace';chart.fillRect(0,39,1304,1);chart.fillStyle='white';chart.fillRect(1304*i/data.frames,0,2,80)
+}
+function animate(){draw();if(frame()>=data.frames-1)video.pause();if(!video.paused)requestAnimationFrame(animate)}
+video.onloadedmetadata=()=>{video.playbackRate=Number($('rate').value);jump(0)};
+video.onerror=()=>{$('status').textContent='Original video unavailable. Keep the video with this match to watch the replay.'};
+video.onseeked=draw;video.onplay=()=>{$('play').textContent='Pause';animate()};video.onpause=()=>{$('play').textContent='Play';draw()};
+$('play').onclick=()=>{if(video.paused){if(frame()>=data.frames-1)jump(0);video.play()}else video.pause()};
+$('seek').oninput=()=>jump(Number($('seek').value));$('rate').onchange=()=>video.playbackRate=Number($('rate').value);
+for(const id of ['show','near','ids'])$(id).onchange=draw;
+for(const [id,step] of [['back',-1],['next',1]])$(id).onclick=()=>{video.pause();jump(frame()+step)};
+$('peak').onclick=()=>jump((peak-1)*data.fps);$('bars').onclick=e=>jump(e.offsetX/$('bars').clientWidth*seconds*data.fps);
+video.src=data.video;draw()
+</script></html>
