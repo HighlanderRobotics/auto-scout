@@ -85,8 +85,14 @@ class Problem:
                 if hide and hide[0] <= self.det[k]["t"] <= hide[1]:
                     continue
                 self.reads[k][row["text"]] = 1
+        from field_guard import from_config
+        guard = from_config(cfg)
         for k in range(n):
+            frame = tracks["frames"][self.det[k]["fi"]]
             for j, team in enumerate(self.teams):
+                if guard:
+                    self.fixed[k, j] += guard.start_score(frame["index"], self.det[k]["box"],
+                                                         team, self.alliance[team])
                 if self.color[k] and self.color[k] != self.alliance[team]:
                     self.fixed[k, j] -= params["color_penalty"]
                 if self.reads[k]:

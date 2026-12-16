@@ -118,7 +118,9 @@ def main():
     ap.add_argument("--device", default=None)
     ap.add_argument("--redetect", action="store_true", help="Ignore saved pre-tracker boxes")
     a = ap.parse_args()
+    from field_guard import from_config
     cfg = load_match(a.match)
+    guard = from_config(cfg)
     p = {"max_speed_px_s": 900, "margin_px": 160, "max_area_ratio": 2.5, "max_skip": 3, "skip_penalty": 0.05,
          "overlap_iou": 0.3, "color_share": 0.7}
     alliance_of = {t: side for side in ("red", "blue") for t in cfg.get(side, [])}
@@ -156,6 +158,8 @@ def main():
                 device = a.device or ("cuda" if torch.cuda.is_available() else
                                       "mps" if torch.backends.mps.is_available() else "cpu")
             boxes = detect(model, Path(cfg["frames"]) / name, cfg["crop"], 960, a.min_conf, device)
+        if guard:
+            boxes = [c for c in boxes if guard.reason(f, c["box"]) is None]
         taken = [r["box"] for r in frames[f]["robots"]]
         raw[f] = [c for c in boxes if all(iou(c["box"], t) < p["overlap_iou"] for t in taken)]
         if k % 25 == 0:

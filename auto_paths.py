@@ -321,6 +321,12 @@ def main():
         if device == "auto":
             device = "mps" if torch.backends.mps.is_available() else ("0" if torch.cuda.is_available() else "cpu")
         model=YOLO(str(args.weights))
+        if np.allclose(calibration.get("field_inches", [0, 0]), (_L, _W), atol=1):
+            from field_guard import FieldGuard
+            # Anonymous clips can begin in mid-match. Apply only the field and shape checks.
+            guard = FieldGuard(calibration, matrix, args.fps, opening=False)
+            model.add_callback("on_predict_postprocess_end",
+                               lambda p: guard.filter_result(p.results[0], index, calibration["crop"]))
         tracker=args.out/"bytetrack.yaml"
         high_threshold=calibration.get('track_high_thresh',.3)
         new_threshold=calibration.get('new_track_thresh',.4)

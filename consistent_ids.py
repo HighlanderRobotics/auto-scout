@@ -66,6 +66,8 @@ def stage_track(cfg, out, weights, device):
     import torch
     if device == "auto":
         device = "mps" if torch.backends.mps.is_available() else "cpu"
+    from field_guard import from_config
+    guard = from_config(cfg)
     model = YOLO(str(weights))
     # Save detector output before ByteTrack filters out unconfirmed boxes.
     # Snapshots must be independent of the tracker's in-place result updates.
@@ -73,6 +75,8 @@ def stage_track(cfg, out, weights, device):
 
     def capture(predictor):
         nonlocal captured
+        if guard:
+            guard.filter_result(predictor.results[0], index, cfg["crop"])
         boxes = predictor.results[0].boxes
         if boxes is not None and boxes.id is None:
             captured = boxes.data[:, :5].cpu().tolist()
@@ -105,6 +109,9 @@ def stage_track(cfg, out, weights, device):
             "detector": {"crop": cfg["crop"], "imgsz": 960, "conf": .1,
                          "frames": str(Path(cfg["frames"]).resolve())},
             "frames": frames}
+    if guard:
+        data["detector"]["field_rejections"] = dict(guard.rejected)
+        log(f"field filter removed {dict(guard.rejected)} candidates before tracking")
     target.write_text(json.dumps(data))
     log(f"track done: {len(frames)} frames, {len({r['track'] for f in frames for r in f['robots']})} raw track ids")
     return data

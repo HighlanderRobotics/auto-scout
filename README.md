@@ -34,6 +34,18 @@ Vision readers. See [local test setup](DETAILS.md#continuous-integration).
 
 ## Desktop app
 
+### Starting positions and people near the field
+
+New calibrated 2026 scouting jobs automatically check the two alliance starting
+lines during the opening frames. For a single match, expand **Team starting
+points** after checking the roster. Select a team and click the bottom center
+of its visible bumper in the opening frame. Leave uncertain robots unset.
+Points apply only to this match. Tournament and live jobs need no extra clicks.
+
+The field filter screens out distant off-field detections, unusually upright
+shapes and narrow foreground boxes before tracking. Existing reports and
+cached tracks stay unchanged. [Filter details and limitations](DETAILS.md#field-filter)
+
 ### Scout a live broadcast
 
 Open **Scout a match → Scout a tournament or livestream**. Preview a 2026

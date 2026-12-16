@@ -766,6 +766,43 @@ A separate CPU RapidOCR check on 16 one-second Glendale QM8 overlay frames recov
 both rosters on all 16 and both scores on 10. The 360-crop sample yielded 66 distinct
 roster hits after retry. This check does not measure accuracy or RTX performance.
 
+## Field filter
+
+[2026 game manual, G303](https://firstfrc.blob.core.windows.net/frc2026/Manual/HTML/2026GameManual.htm)
+places bumpers across each alliance starting line. It does not prescribe a
+team-specific lane. On calibrated 651.2 by 317.7 inch cameras, field_guard.py
+projects the bottom midpoint through the frame-adjusted homography. For the
+first 0.6 seconds a candidate must lie within 65 + 180t inches of either
+estimated center line, 143.6 inches from the alliance wall. This is a tolerant
+heuristic for timing and perspective error. The solver also penalizes the wrong
+alliance start for up to 1.5 seconds. Optional start_pixels map roster strings to
+opening-frame [x,y] bumper contacts in 1920 by 1080 pixels. Their relative
+position evidence fades to zero after one second. Anonymous map clips can
+begin in mid-match and omit opening constraints.
+
+The detector callback removes boxes beyond the walls by 12 inches (30 inches
+at the far rail), boxes taller than twice their width and head-sized boxes near
+the camera at either end. The last check requires a projected horizontal span
+under 20 inches and height at least 95% of width. Gap recovery applies the same
+checks. Counts are in detector.field_rejections in tracklets.json. Rerun in a
+fresh folder to apply the filter. The model weights are unchanged.
+
+Glendale development replay covered 313,133 tracked boxes from 71 matches.
+23,847 were filtered, including 19,230 outside, 3,975 narrow, 557 upright and
+85 implausible starts. All 36,756 boxes with an exact roster OCR read at
+confidence 0.9 or above survived. Of 415 early reads, 413 received an opposing
+alliance penalty and none a penalty for the read alliance. Re-solving six
+cached runs gave identical opening OCR agreement counts (21 agreements and
+one unknown in each version). These reads also influence the solver.
+
+For a separate diagnostic, Apple Vision scanned two sideline crops every
+20th frame on 11 available recordings. Of 2,511 sampled boxes in 462 frames,
+22 overlapped a detected person (confidence at least 0.5) across more than 65%
+of the box. The original geometry pass missed all 22. The narrow-box rule
+removed 15, heavily concentrated in QM42. This is a development sample used
+to choose that rule. Overlap can include an occluded robot, and an unusually
+thin real robot can be filtered. No person recognition runs in production.
+
 ## Live capture
 
 `live_scout.py` resolves a public YouTube Live watch URL with yt-dlp, then

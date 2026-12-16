@@ -94,6 +94,15 @@
         <div class="inline"><select id="mReuse"></select><button class="ghost" id="mReuseBtn">Use it</button></div>
       </div>
     </div>
+    <details class="card" id="startPanel">
+      <summary>Team starting points · optional</summary>
+      <p class="hint">The alliance starting lines are automatic. To distinguish teammates, choose a team and click the bottom center of its front-facing bumper on the opening frame. Leave hidden robots unset.</p>
+      <div class="inline"><select id="startTeam" aria-label="Team for starting point"></select>
+        <button type="button" class="ghost" id="clearStart">Clear selected</button>
+        <button type="button" class="ghost" id="clearStarts">Clear all</button></div>
+      <div class="calib-view"><canvas id="startFrame" width="1920" height="1080" aria-label="Opening frame with team starting points"></canvas></div>
+      <small class="hint" id="startHint" role="status"></small>
+    </details>
     <div class="card calib">
       <div class="calib-side">
         <h3>Click each landmark on the video</h3>

@@ -262,6 +262,7 @@ function watchPrepare(jobId, name) {
 const cal = {name: null, detail: null, img: new Image(), frameIdx: 0, points: {}, skipped: new Set(), cur: 0, mouse: null, showFit: false, fitImg: new Image()};
 async function openMatch(name) {
   cal.name = name; cal.points = {}; cal.skipped = new Set(); cal.cur = 0; cal.frameIdx = 0; cal.showFit = false; $('#lmCheck').checked = false;
+  resetStarts();
   const d = cal.detail = await api(`/api/scout/${encodeURIComponent(name)}`);
   $('#mTitle').textContent = d.meta.title || name;
   $('#mSub').textContent = `Auto starts at ${d.meta.auto_start}s of the video · ${d.meta.frame_count} frames at 5 fps · ${d.meta.source}`;
@@ -354,12 +355,65 @@ $('#mReuseBtn').onclick = async () => {
   nextLandmark(); renderLm(); $('#lmCheck').checked = true; cal.showFit = true; drawCal();
   toast('Calibration reused. Check that the drawn field lines up with the real one before starting.', 6000);
 };
+let starts = {}, openingImage = null;
+function resetStarts() {
+  starts = {}; openingImage = null;
+  $('#startPanel').open = false;
+  $('#startHint').textContent = '';
+  $('#startFrame').getContext('2d').clearRect(0, 0, 1920, 1080);
+}
+function drawStarts() {
+  const chosen = $('#startTeam').value;
+  const roster = [...document.querySelectorAll('.team')].filter(e => /^[0-9]{1,5}$/.test(e.value.trim()));
+  $('#startTeam').replaceChildren(...roster.map(e => {
+    const team = e.value.trim();
+    return new Option(e.dataset.side + ' · ' + team + (starts[team] ? ' ✓' : ''), team);
+  }));
+  if (roster.some(e => e.value.trim() === chosen)) $('#startTeam').value = chosen;
+  if (!openingImage?.naturalWidth) return;
+  const ctx = $('#startFrame').getContext('2d');
+  ctx.drawImage(openingImage, 0, 0, 1920, 1080);
+  for (const e of roster) {
+    const team = e.value.trim();
+    if (!starts[team]) continue;
+    const [x,y] = starts[team];
+    ctx.fillStyle = e.dataset.side === 'blue' ? '#60a5fa' : '#fb7185';
+    ctx.strokeStyle = '#071423'; ctx.lineWidth = 5; ctx.font = 'bold 26px system-ui';
+    ctx.beginPath(); ctx.arc(x,y,10,0,Math.PI*2); ctx.stroke(); ctx.fill();
+    ctx.strokeText(team,x+14,y+8); ctx.fillText(team,x+14,y+8);
+  }
+  $('#startHint').textContent = Object.keys(starts).length + ' starting points set for this match';
+}
+$('#startPanel').ontoggle = () => {
+  if (!$('#startPanel').open) return;
+  if (!openingImage) {
+    const img = openingImage = new Image();
+    img.onload = () => { if (img === openingImage) drawStarts(); };
+    img.onerror = () => { if (img === openingImage) $('#startHint').textContent = 'Opening frame unavailable. Leave the points unset.'; };
+    img.src = '/matches/' + encodeURIComponent(cal.name) + '/frames/f_0000.jpg';
+  }
+  drawStarts();
+};
+document.querySelectorAll('.team').forEach(e => e.addEventListener('input', () => {
+  const valid = [...document.querySelectorAll('.team')].map(t => t.value.trim());
+  for (const team of Object.keys(starts)) if (!valid.includes(team)) delete starts[team];
+  drawStarts();
+}));
+$('#startFrame').onclick = e => {
+  const team = $('#startTeam').value;
+  if (!team || !openingImage?.naturalWidth) return;
+  const box = e.currentTarget.getBoundingClientRect();
+  starts[team] = [Math.floor(1920*(e.clientX-box.left)/box.width), Math.floor(1080*(e.clientY-box.top)/box.height)];
+  drawStarts();
+};
+$('#clearStart').onclick = () => { delete starts[$('#startTeam').value]; drawStarts(); };
+$('#clearStarts').onclick = () => { starts = {}; drawStarts(); };
 $('#mStart').onclick = async () => {
   $('#mError').textContent = '';
   const blue = [...document.querySelectorAll('.team[data-side=blue]')].map(e => e.value.trim());
   const red = [...document.querySelectorAll('.team[data-side=red]')].map(e => e.value.trim());
   try {
-    const job = await api(`/api/scout/${encodeURIComponent(cal.name)}/start`, {blue, red, naming: $('#mNaming').value});
+    const job = await api(`/api/scout/${encodeURIComponent(cal.name)}/start`, {blue, red, start_pixels: starts, naming: $('#mNaming').value});
     selectedJob = job.id; await refresh(); show('jobs');
   } catch (e) { $('#mError').textContent = e.message; }
 };
