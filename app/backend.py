@@ -24,6 +24,7 @@ from urllib.parse import unquote, urlparse
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+import live_scout  # noqa: E402
 from serve_runs import RunHandler  # noqa: E402
 
 UI = ROOT / "app" / "ui"
@@ -135,6 +136,22 @@ def wait_for_step(proc, tournament, log):
             guard.wait()
 
 
+def step_error(title, output):
+    for line in reversed(output.splitlines()):
+        if line.startswith(("Missing scoreboard.", "Auto start unclear.", "Unreadable video.")):
+            return line[:240]
+    for marker, advice in [
+        ("No space left", "Storage full. Free space and retry this match."),
+        ("Sign in", "YouTube requested sign-in. Use a saved recording or retry later."),
+        ("HTTP Error 403", "YouTube refused the transfer. Retry later or choose a local video."),
+        ("IDENTITY_UNVERIFIED", "Lovat could not confirm the match title and all six team numbers. Check the roster and scoreboard crop."),
+        ("timed out", "The connection timed out. Check the network and retry."),
+    ]:
+        if marker in output:
+            return advice
+    return f"{title} failed. Open the technical log for details."
+
+
 class Job:
     def __init__(self, name, steps, meta):
         self.id = uuid.uuid4().hex[:10]
@@ -182,8 +199,19 @@ class Job:
                     step["status"] = "cancelled"
                     continue
                 if code != 0:
+                    with self.log_path.open("rb") as source:
+                        source.seek(max(0, self.log_path.stat().st_size - 16384))
+                        tail = source.read().decode(errors="replace").rsplit("===", 1)[-1]
+                    self.error = step_error(step["title"], tail)
+                    if "lovat_ocr.py" in step["cmd"] and "IDENTITY_UNVERIFIED" in tail.strip().split("\n")[-1]:
+                        d = match_dir(self.name)
+                        if not (d / "lovat.json").exists():
+                            step["status"] = "warning"
+                            self.meta["warning"] = self.error + " Tracking continued without fuel OCR. Working files retained."
+                            (d / "ocr_warning.json").write_text(json.dumps(self.meta["warning"]))
+                            self.error = None
+                            continue
                     step["status"], self.status = "failed", "failed"
-                    self.error = f"{step['title']} stopped with exit code {code}. See the log for details."
                     for rest in self.steps:
                         if rest["status"] == "pending":
                             rest["status"] = "skipped"
@@ -232,7 +260,7 @@ class JobQueue:
                     job.run()
                     finish_meta(job)
             except Exception as e:  # keep the queue alive; report on the job
-                job.status, job.error = "failed", f"{type(e).__name__}: {e}"
+                job.status, job.error = "failed", str(e) or "Could not finish this match. Check the technical log."
 
             finally:
                 if isinstance(job, TournamentJob):
@@ -244,6 +272,9 @@ class JobQueue:
                             job.error = f"Could not save queue: {exc}"
 
     def shutdown(self):
+        LIVE.stop.set()
+        if LIVE.thread and LIVE.thread.is_alive():
+            LIVE.thread.join(timeout=6)
         with self.cv:
             self.closing = True
             # The last checkpoint still includes the running job. Restore it
@@ -257,6 +288,7 @@ class JobQueue:
         return any(j.status in ("queued", "running") for j in list(self.jobs.values()))
 
 
+LIVE = live_scout.Monitor()
 QUEUE = JobQueue()
 
 
@@ -633,8 +665,14 @@ def rebuild(settings):
     row = settings["row"]
     body = dict(event=row["event"], matches=[dict(key=row["key"], event_key=row["event"],
                 alliances={s: dict(team_keys=row[s]) for s in ("blue", "red")},
-                videos=[dict(type="youtube", key=row["video"])])])
-    current = event_plan(event_rows(body))[0]
+                videos=[dict(type="youtube", key=row["video"] or "")])])
+    parsed = event_rows(body)[0]
+    if row.get("clip"):
+        validate_clip(row["clip"])
+        if parsed["status"] == "no video":
+            parsed["status"] = "ready"
+        parsed.update(clip=row["clip"], video="")
+    current = event_plan([parsed])[0]
     current["official"] = row.get("official", {})
     if current["status"] != "ready":
         return None
@@ -720,7 +758,8 @@ class TournamentJob(Job):
         self.compact = compact
         self.row, self.calibration, self.naming = row, calibration, naming
         name = row["name"]
-        source = "https://www.youtube.com/watch?v=" + row["video"]
+        source = (str(validate_clip(row["clip"])) if row.get("clip")
+                  else "https://www.youtube.com/watch?v=" + row["video"])
         prep = plan_prepare(dict(name=name, source=source))
         super().__init__(name, [], dict(prep.meta, kind="event", event=row["event"], match_key=row["key"]))
         self.steps = prep.steps
@@ -752,6 +791,10 @@ class TournamentJob(Job):
         if (d / "calibration.json").exists():
             raise ValueError("Camera already configured. Continue this match manually.")
         (d / "official.json").write_text(json.dumps(self.row["official"]))
+        if self.row.get("clip"):
+            title = re.fullmatch(r"Qualification\s+(\d+)\s+of\s+\d+", meta["title"], re.I)
+            if not title or self.row["key"] != f"{self.row['event']}_qm{int(title[1])}":
+                raise ValueError("Clip title changed. Check the recording against the schedule.")
         from camera_shift import align
         calibration = align(ROOT / self.calibration, d)
         (d / "calibration.json").write_text(json.dumps(calibration, indent=2))
@@ -763,6 +806,47 @@ class TournamentJob(Job):
         yield from scout.steps
         if self.compact and not self.cancelled and all(s["status"] == "done" for s in self.steps):
             clean_tournament(self)
+            if self.row.get("clip"):
+                validate_clip(self.row["clip"]).unlink()
+
+
+def validate_clip(name):
+    folder = RUNS / "live"
+    if not re.fullmatch(r"[0-9a-f]{32}\.mp4", name):
+        raise ValueError("Invalid live recording name.")
+    path = folder / name
+    if folder.is_symlink() or path.is_symlink() or not path.is_file():
+        raise ValueError("Live recording is missing. Try the archived video.")
+    return path
+
+
+def start_live(body):
+    rows = event_rows(body)
+    if body.get("digest") != hashlib.sha256(json.dumps(rows, sort_keys=True).encode()).hexdigest():
+        raise ValueError("Schedule changed. Preview the event again.")
+    camera = body.get("calibration")
+    if camera not in [c["path"] for c in list_calibrations()]:
+        raise ValueError("Choose a saved calibration for this broadcast camera.")
+    require_ocr()
+    naming_flags(body)
+    schedule = {int(r["key"].split("_qm")[1]): r for r in rows
+                if "_qm" in r["key"] and r["status"] in ("ready", "no video")}
+
+    def enqueue(row, path):
+        with QUEUE.cv:
+            if QUEUE.closing or LIVE.stop.is_set():
+                return False
+            candidate = event_plan([dict(row, status="ready")])[0]
+            if candidate["status"] != "ready":
+                return False
+            candidate.update(clip=path.name, video="")
+            job = TournamentJob(candidate, camera, body.get("naming", "frozen"), body.get("compact") is True)
+            QUEUE.add(job)
+            save_pending()
+            return True
+
+    LIVE.start(body.get("url", ""), RUNS / "live", schedule, enqueue)
+    return LIVE.view()
 
 
 def tournament(body, start=False):
@@ -849,7 +933,7 @@ class AppHandler(RunHandler):
     def do_GET(self):
         path = urlparse(self.path).path
         if path == "/api/state":
-            return self.send_json({"matches": list_matches(), "calibrations": list_calibrations(),
+            return self.send_json({"live": LIVE.view(), "matches": list_matches(), "calibrations": list_calibrations(),
                                    "videos": list_videos(), "identity_runs": list_identity_runs(),
                                    "maps": list_maps(), "scouts": list_scouts(), "reports": list_reports(),
                                    "platform": platform.system(), "busy": QUEUE.busy(), "paused": list(QUEUE.paused),
@@ -876,6 +960,11 @@ class AppHandler(RunHandler):
             return self.send_json({"error": "Forbidden"}, 403)
         try:
             data = self.body()
+            if path == "/api/live/start":
+                return self.send_json(start_live(data))
+            if path == "/api/live/stop":
+                LIVE.stop.set()
+                return self.send_json(LIVE.view())
             if path in ("/api/event/preview", "/api/event/start"):
                 return self.send_json(tournament(data, path.endswith("/start")))
             if path in ("/api/event/pause", "/api/event/resume", "/api/event/restart", "/api/event/cancel"):

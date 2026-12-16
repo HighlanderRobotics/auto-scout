@@ -766,7 +766,42 @@ A separate CPU RapidOCR check on 16 one-second Glendale QM8 overlay frames recov
 both rosters on all 16 and both scores on 10. The 360-crop sample yielded 66 distinct
 roster hits after retry. This check does not measure accuracy or RTX performance.
 
+## Live capture
+
+`live_scout.py` resolves a public YouTube Live watch URL with yt-dlp, then
+uses FFmpeg to copy video into temporary MPEG-TS segments. The local overlay
+reader checks closed segments at 1 Hz. A candidate needs a countdown through
+19 to 12, at least two teleop clock readings in the first 34 seconds, a
+repeated qualification label and two numbers seen twice on each alliance
+matching the schedule. A missing overlay leaves the monitor waiting.
+Capture keeps roughly 64 seconds between matches. A clip starts at a keyframe
+up to 15 seconds before auto and extends at least four seconds past play.
+Use a feed with frequent keyframes and stable timestamps. A partial match
+or camera switch can leave a gap in coverage.
+
+Only one capture runs at a time. The preview supplies the roster snapshot.
+Archive selection boxes apply only to archive jobs. Completed and queued
+matches are skipped. Accepted clips enter `runs/live` with random names.
+Their queue entries survive restart paused, while the connection itself ends.
+Compact mode removes the clip after verified report creation. Capture stops
+below 2 GiB free. Processing competes with capture for CPU, so check the
+backlog. Signed stream URLs stay out of the saved job and application logs.
+
 ## Tournament scouting
+
+The 2026 California Lovat reader tries the original layout plus three
+alternate right edges on the first two red roster boxes. Each layout needs
+the same six unique teams and title on two frames. Local replay of Glendale
+QM38, 42, 50, 52, 57, 61 and 69 recovered both fuel channels in all seven.
+The middle box lost four pixels at 1280 width. QM50 also needed six pixels
+removed from the first box. A remaining identity rejection leaves a warning
+on the job and report, retains working files and continues tracking without
+attaching unverified fuel. A contradictory alliance roster still stops the job.
+
+QM1 had no readable clock, score pair or complete roster across 214 samples.
+Preparation distinguishes this from an ambiguous countdown before tracking.
+A retry can copy a prior video with matching saved name, YouTube URL and
+sufficient duration into a fresh attempt. Technical logs are expandable.
 
 Video preparation makes one fresh downloader attempt after 20 seconds for
 transient HTTP or connection failures. Sign-in prompts stop that job immediately.

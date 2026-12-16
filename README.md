@@ -34,9 +34,26 @@ Vision readers. See [local test setup](DETAILS.md#continuous-integration).
 
 ## Desktop app
 
+### Scout a live broadcast
+
+Open **Scout a match → Scout a tournament or livestream**. Preview a 2026
+TBA schedule, select a saved calibration for this camera, paste a public
+YouTube Live watch link and click **Start capture** before autonomous starts.
+Use Fast naming and compact storage for long events. The reader needs a
+continuous H.264 HLS feed with the California-style top scoreboard and
+English qualification labels. Install FFmpeg, the video dependencies in
+`requirements-data.txt`, local OCR and the native Lovat service.
+
+Capture watches all scheduled qualifications, including matches without
+archived videos. It queues each clip after play ends. The Jobs list shows
+processing progress. **Stop capture** discards the partial match and lets
+queued matches finish. Pausing Jobs leaves capture running. Keep the app
+open and restart capture manually after a disconnect. Playoffs and mid-match
+joins need archived clips. [Detection and recovery](DETAILS.md#live-capture)
+
 ### Scout a tournament
 
-Open **Scout a match → Scout a tournament**. Enter a 2026 TBA event key and
+Open **Scout a match → Scout a tournament or livestream**. Enter a 2026 TBA event key and
 preview its matches. Supply a TBA event matches JSON export, save one under
 `runs/events/2026cagle.json` for Glendale, or launch with `TBA_AUTH_KEY` set.
 Choose a camera calibrated on one match from the same broadcast and a naming

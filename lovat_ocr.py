@@ -72,6 +72,16 @@ def extract(video, teams, title):
     if template.get("version") == "first-2026-casnf-v1":
         template.update(bluePoints=[780/1920, 68/1080, 130/1920, 60/1080],
                         redPoints=[1010/1920, 68/1080, 130/1920, 60/1080])
+        # Keep the original layout first. A divider can look like a trailing 1.
+        # Each variant must independently pass the native six-team and title gate.
+        variants = []
+        for first, middle in [(0, 4), (6, 4), (6, 0)]:
+            teams_rect = [list(rect) for rect in template["teams"]]
+            teams_rect[3][2] -= first / 1280
+            teams_rect[4][2] -= middle / 1280
+            variants.append(dict(template, teams=teams_rect, alternatives=[],
+                                 version=f"{template['version']}-trim-{first}-{middle}"))
+        template["alternatives"] = variants
     metadata = dict(template=template, expectedTeams=list(map(int, teams)),
                     expectedMatchLabel=title)
     token = secrets.token_hex(32)

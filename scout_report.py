@@ -324,6 +324,7 @@ dl{{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:0}} dt{{colo
 .zl{{display:flex;justify-content:space-between;color:#94a3b8;font-size:11.5px;margin:4px 0 8px}}
 .notes{{color:#94a3b8;font-size:12.5px;margin-top:22px;line-height:1.6}} .legend{{color:#64748b;font-size:11.5px}}
 </style></head><body><main>
+{('<p role="alert" style="color:#fbbf24">' + html.escape(report["ocr_warning"]) + '</p>') if report.get("ocr_warning") else ''}
 <div class="top"><div><h1>{html.escape(report['title'])}</h1><div class="sub">Video scouting report · auto starts at {report['auto_start_video_s']:.1f} s of the video · positions from one camera</div></div>{score}{link}</div>
 {score_table(report)}
 {credit_table(report)}
@@ -356,6 +357,9 @@ def main():
     report = build(cfg, a.run, a.calibration, a.timeline)
     a.out.mkdir(parents=True, exist_ok=True)
     native = a.match.parent / "lovat.json"
+    warning = a.match.parent / "ocr_warning.json"
+    if warning.exists() and not native.exists():
+        report["ocr_warning"] = json.loads(warning.read_text())
     if native.exists():
         result = json.loads(native.read_text())
         report["lovat"] = {k: result[k] for k in ("matchKey", "videoKey", "channels")}
