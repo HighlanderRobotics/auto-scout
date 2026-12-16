@@ -150,3 +150,13 @@ select:focus,input:focus{border-color:var(--accent)}
 .fit{margin-top:12px;font-size:12.5px;line-height:1.5;color:var(--muted)}
 .fit b{color:var(--text)}
 .start-row{margin-top:16px;justify-content:space-between}
+
+.event-panel{max-width:760px;margin-bottom:16px;padding:16px 24px}
+.event-panel summary{cursor:pointer;font-weight:650;color:var(--accent)}
+.event-panel .form{padding:16px 0 0}
+#eventOptions[hidden]{display:none}
+#eventRows{max-height:280px;overflow:auto;border-block:1px solid var(--line)}
+#eventRows label{display:grid;grid-template-columns:22px 68px 1fr auto;align-items:center;padding:8px 4px;gap:6px}
+#eventRows label:hover{background:#19273e}
+#eventRows small,#batchProgress{color:var(--muted)}
+#batchProgress .inline{margin-bottom:14px;flex-wrap:wrap}

@@ -148,6 +148,7 @@ function progress(j) { const done = j.steps.filter(s => s.status === 'done').len
 function renderJobs() { renderJobList(); pollJob(); }
 function renderJobList() {
   if (!state) return;
+  renderBatches();
   const list = $('#jobList');
   list.innerHTML = state.jobs.length ? '' : '<div class="empty">No jobs yet in this session. Start one from <b>New map</b>.</div>';
   for (const j of state.jobs) {
@@ -167,7 +168,7 @@ async function pollJob() {
   try { j = await api(`/api/jobs/${selectedJob}`); } catch (e) { $('#jobDetail').hidden = true; return; }
   $('#jobDetail').hidden = false;
   $('#jobName').textContent = j.name;
-  $('#jobMeta').textContent = j.meta.kind === 'prepare' ? `Reading ${j.meta.source}` : `${j.meta.match} · ${j.meta.video} · start ${j.meta.start}s for ${j.meta.duration}s`;
+  $('#jobMeta').textContent = ['prepare','event'].includes(j.meta.kind) ? `Reading ${j.meta.source}` : `${j.meta.match} · ${j.meta.video} · start ${j.meta.start}s for ${j.meta.duration}s`;
   $('#jobStatus').className = `pill ${j.status}`; $('#jobStatus').textContent = j.status;
   $('#jobCancel').hidden = !(j.status === 'running' || j.status === 'queued');
   $('#jobOpen').hidden = j.status !== 'done';
@@ -358,5 +359,91 @@ $('#mStart').onclick = async () => {
     selectedJob = job.id; await refresh(); show('jobs');
   } catch (e) { $('#mError').textContent = e.message; }
 };
+
+// Tournament preview uses the same queue as one-off scouting jobs.
+let preview = null;
+$('#eventNaming').innerHTML = $('#mNaming').innerHTML;
+function resetPreview() {
+  preview = null;
+  $('#eventOptions').hidden = true;
+  $('#eventError').textContent = '';
+}
+$('#eventKey').oninput = $('#eventFile').onchange = resetPreview;
+function selectedMatches() {
+  return [...document.querySelectorAll('#eventRows input:checked')].map(el => el.value);
+}
+function updateSelection() {
+  const count = selectedMatches().length;
+  $('#eventStart').disabled = !count || !$('#eventCal').value || preview.free < 2;
+  $('#eventStart').textContent = 'Scout ' + count + ' selected';
+  const estimate = Math.ceil(count * 0.75);
+  $('#eventSpace').textContent = preview.free + ' GiB free · roughly ' + estimate +
+    ' GiB needed based on Glendale QM8. ' + (estimate + 2 > preview.free ? 'Choose fewer matches or free space. ' : '') +
+    'Each new match requires at least 2 GiB free to start.';
+}
+$('#eventRows').onchange = $('#eventCal').onchange = updateSelection;
+for (const id of ['eventAll', 'eventNone']) {
+  $('#' + id).onclick = () => {
+    document.querySelectorAll('#eventRows input:enabled').forEach(el => el.checked = id === 'eventAll');
+    updateSelection();
+  };
+}
+$('#eventForm').onsubmit = async e => {
+  e.preventDefault();
+  resetPreview();
+  const event = $('#eventKey').value.toLowerCase(), file = $('#eventFile').files[0];
+  $('#previewEvent').disabled = true;
+  try {
+    const body = {event};
+    if (file) body.matches = JSON.parse(await file.text());
+    const data = await api('/api/event/preview', body);
+    if (event !== $('#eventKey').value.toLowerCase() || file !== $('#eventFile').files[0]) return;
+    preview = {...data, body};
+    $('#eventCal').innerHTML = '<option value="">Choose a saved camera…</option>' +
+      [...state.calibrations].sort((a,b) => Number(b.path.includes(event)) - Number(a.path.includes(event)))
+        .map(c => '<option value="' + esc(c.path) + '">' + esc(c.name) + '</option>').join('');
+    $('#eventRows').innerHTML = data.rows.map(r =>
+      '<label><input type="checkbox" value="' + esc(r.key) + '" ' + (r.status === 'ready' ? 'checked' : 'disabled') +
+      '><b>' + esc(r.key.split('_')[1].toUpperCase()) + '</b><span>' + esc(r.blue.join(' · ') + ' vs ' + r.red.join(' · ')) +
+      '</span><small>' + esc(r.status) + '</small></label>').join('');
+    $('#eventOptions').hidden = false;
+    updateSelection();
+  } catch (err) { $('#eventError').textContent = err.message; }
+  finally { $('#previewEvent').disabled = false; }
+};
+$('#eventStart').onclick = async () => {
+  $('#eventStart').disabled = true;
+  try {
+    const batch = await api('/api/event/start', {...preview.body, digest: preview.digest, selected: selectedMatches(),
+      calibration: $('#eventCal').value, naming: $('#eventNaming').value});
+    resetPreview();
+    selectedJob = batch.first;
+    await refresh();
+    show('jobs');
+    toast('Queued ' + batch.count + ' matches. Keep Auto Scout open.');
+  } catch (err) {
+    $('#eventError').textContent = err.message;
+    if (preview) updateSelection();
+  }
+};
+function renderBatches() {
+  const box = $('#batchProgress');
+  box.replaceChildren();
+  for (const event of new Set(state.jobs.map(j => j.meta.event).filter(Boolean))) {
+    const jobs = state.jobs.filter(j => j.meta.event === event);
+    const n = status => jobs.filter(j => j.status === status).length;
+    const row = document.createElement('div');
+    row.className = 'inline';
+    row.textContent = event + ' · ' + ['done','running','queued','failed','cancelled'].map(s => n(s) + ' ' + s).join(' · ');
+    if (n('queued')) {
+      const stop = document.createElement('button');
+      stop.className = 'ghost';
+      stop.textContent = 'Cancel waiting matches';
+      stop.onclick = async () => { await api('/api/event/cancel', {event}); await refresh(); };
+      row.append(stop);
+    }
+    box.append(row);
+  }
+}
 
 refresh().catch(e => toast('Could not reach the Auto Scout backend: ' + e.message, 10000));
