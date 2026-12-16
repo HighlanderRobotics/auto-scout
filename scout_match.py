@@ -83,6 +83,8 @@ def parse_tokens(tokens):
             teams.append((x + (m.start() - len(t) / 2) * 4, y, m[1]))
     for side in ("blue", "red"):
         row = sorted((x, n) for x, y, n in teams if (x < CENTER_X) == (side == "blue"))
+        # A number read twice (RapidOCR sometimes also reads a small team mark beside the name) counts once.
+        row = [(x, n) for i, (x, n) in enumerate(row) if n not in {m for _, m in row[:i]}]
         if len(row) == 3:
             out[side] = [n for _, n in row]
     return out
@@ -105,11 +107,14 @@ def read_overlay(video, workdir, fps=1.0, start=None, duration=None, tag="o"):
     n = len(list(crops.glob("*.jpg")))
     import local_ocr
     log(f"reading the overlay in {n} images with {local_ocr.backend()}")
-    rows = []
+    rows, last = [], time.time()
     for d in local_ocr.read_tokens(crops, 400, 0):
         i = int(d["file"][2:7]) - 1
         t = (start or 0) + i / fps
         rows.append((round(t, 3), parse_tokens(d["tokens"]), d["tokens"]))
+        if time.time() - last > 20:
+            log(f"overlay {len(rows)}/{n}")
+            last = time.time()
     shutil.rmtree(crops)
     return sorted(rows, key=lambda r: r[0])
 

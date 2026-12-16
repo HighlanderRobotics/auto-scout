@@ -21,6 +21,14 @@ class OverlayTests(unittest.TestCase):
         self.assertEqual(p["red"], ["4065", "4414", "1323"])
         self.assertEqual(p["title"], "Einstein Final 1")
 
+    def test_team_read_twice_counts_once(self):
+        # RapidOCR on NorCal QM3 also reads a small "7137" mark beside the team name.
+        tokens = [tok("3970", 522, 98, 22), tok("2204", 632, 98, 24), tok("7137", 695, 96, 17), tok("7137", 742, 98, 23),
+                  tok("9470", 1213, 98, 25), tok("5104", 1322, 98, 26), tok("10339", 1432, 98, 22)]
+        p = S.parse_tokens(tokens)
+        self.assertEqual(p["blue"], ["3970", "2204", "7137"])
+        self.assertEqual(p["red"], ["9470", "5104", "10339"])
+
     def test_auto_start_is_one_second_before_0_19(self):
         clocks = [20, 20, 20, 19, 18, 17, 16, 15, 14, 13, 12, 11]
         rows = [(t * 1.0, {"clock": c}, []) for t, c in enumerate(clocks)]
