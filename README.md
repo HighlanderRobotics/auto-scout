@@ -41,8 +41,13 @@ preview its matches. Supply a TBA event matches JSON export, save one under
 `runs/events/2026cagle.json` for Glendale, or launch with `TBA_AUTH_KEY` set.
 Choose a camera calibrated on one match from the same broadcast and a naming
 mode. All available matches start selected. Clear the selection to try a small
-batch first. Check storage before starting and keep the app open. Follow progress
-under **Jobs**. [Tournament details](DETAILS.md#tournament-scouting)
+batch first. Compact storage keeps reports and interactive paths while removing
+generated working files after verification. Under **Jobs**, pause after a step,
+resume or retry failures. Reopening restores unfinished matches paused.
+
+Optional Lovat OCR reads alliance fuel counters alongside scoreboard totals.
+Reports show those readings separately from TBA and flag possible defense
+intervals from opposing robot paths. [Tournament details](DETAILS.md#tournament-scouting)
 
 
 **Auto Scout** is a desktop app for making and viewing the 2D auto-path maps without the terminal.

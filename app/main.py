@@ -39,9 +39,7 @@ def main():
             api.window = window
             mac_dock_icon()
             def stop_jobs():  # pywebview needs a None/hashable return value
-                for job in QUEUE.jobs.values():
-                    if job.status == "running":
-                        job.cancel()
+                QUEUE.shutdown()
             window.events.closing += stop_jobs
             webview.start()
             server.shutdown()
@@ -87,7 +85,7 @@ def wait_forever():
         while True:
             time.sleep(3600)
     except KeyboardInterrupt:
-        pass
+        QUEUE.shutdown()
 
 
 if __name__ == "__main__":

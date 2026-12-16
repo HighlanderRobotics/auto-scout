@@ -183,6 +183,8 @@ def render_animation(data, out):
     (out/"paths.json").write_text(json.dumps(data,indent=2)+"\n")
     template=(ROOT/"auto_paths_viewer.html").read_text()
     (out/"animation.html").write_text(template.replace("__PATH_DATA__",json.dumps(data).replace("<","\\u003c")))
+    if data.get("compact"):
+        return
     writer=imageio_ffmpeg.write_frames(str(out/"paths.mp4"),(960,540),fps=data["fps"],codec="libx264",
                 pix_fmt_in="rgb24",pix_fmt_out="yuv420p",macro_block_size=2,ffmpeg_log_level="error")
     next(writer)

@@ -185,10 +185,15 @@ def build(cfg, run, calibration, timeline_path=None):
     t0 = cfg["t0"]
     auto_b, auto_r = score_at(timeline, t0 + TELEOP_START)
     final_b, final_r = score_at(timeline, t0 + MATCH_END + 5)
+    from defense import estimate
+    robots = [robot_report(t, cfg["alliance"][t], pts[t], cfg["fps"]) for t in cfg["teams"]]
+    pressure = estimate(robots)
+    for robot in robots:
+        robot["possible_defense"] = pressure[robot["team"]]
     return {"title": cfg.get("name", ""), "auto_start_video_s": t0, "calibration": str(calibration),
             "predictions": str(preds),
             "score": {"blue_after_auto": auto_b, "red_after_auto": auto_r, "blue_final": final_b, "red_final": final_r},
-            "robots": [robot_report(t, cfg["alliance"][t], pts[t], cfg["fps"]) for t in cfg["teams"]],
+            "robots": robots,
             "notes": ["Positions are estimates from one broadcast camera; robots hidden behind a hub are guessed or missed.",
                       "Crossings marked 'guessed' were hidden for part of the pass; 'unclear' ones projected onto the hub itself, so the lane is unknown.",
                       "Moves faster than about 21 ft/s are ignored (a name briefly on the wrong robot).",
@@ -202,6 +207,32 @@ def pct(v):
 
 def yes(v):
     return "unknown" if v is None else ("yes" if v else "no")
+
+
+def scoreboard(report):
+    """Never substitute alliance points for counted fuel or fill missing OCR from TBA."""
+    channels = report.get("lovat", {}).get("channels", {})
+    out = []
+    for side in ("blue", "red"):
+        official = report.get("official", {}).get(side, {})
+        samples = channels.get(side) or []
+        out.append(dict(side=side, total_ocr=report["score"].get(side + "_final"),
+                        fuel_ocr=samples[-1]["count"] if samples else None,
+                        fuel_time=samples[-1]["time"] if samples else None,
+                        total_tba=official.get("total"), fuel_tba=official.get("fuel")))
+    return out
+
+
+def score_table(report):
+    rows = []
+    for side in scoreboard(report):
+        cells = "".join("<td>" + (str(side[k]) if type(side[k]) in (int, float) else "—") + "</td>"
+                        for k in ("total_ocr", "total_tba", "fuel_ocr", "fuel_tba"))
+        rows.append(f'<tr><th>{side["side"].title()}</th>{cells}</tr>')
+    return ('<table><thead><tr><th>Alliance</th><th>Last total OCR</th><th>TBA final points</th>'
+            '<th>Last Lovat fuel</th><th>TBA fuel count</th></tr></thead><tbody>' +
+            "".join(rows) + '</tbody></table><p class="sub">Totals include non-fuel points. '
+            'Video readings can precede late score updates. A dash means unavailable.</p>')
 
 
 def render_html(report, out, map_link=None):
@@ -220,6 +251,9 @@ def render_html(report, out, map_link=None):
         bar = "".join(f'<i style="width:{z.get(k, 0) * 100:.1f}%;background:{c}" title="{lbl} {pct(z.get(k))}"></i>'
                       for k, c, lbl in (("own_zone", "#334155", "own zone"), ("neutral", "#64748b", "neutral"), ("opponent_zone", "#f59e0b", "opponent zone")))
         start = a["start"]["position"] if a["start"] else "not seen at the start"
+        pressure = r.get("possible_defense", {})
+        spans = ", ".join(f'{s["start"]}–{s["end"]} s vs {html.escape(s["opponent"])}'
+                          for s in pressure.get("intervals", []))
         cards.append(f"""<section class="robot {r['alliance']}"><header><span class="dot" style="background:{col}"></span><h2>{html.escape(r['team'])}</h2>
 <span class="tag">{r['alliance']}</span></header><canvas data-team="{html.escape(r['team'])}" width="520" height="260"></canvas>
 <h3>Auto <small>seen {pct(a['visible'])} of the time</small></h3>
@@ -229,12 +263,17 @@ def render_html(report, out, map_link=None):
 <h3>Teleop <small>seen {pct(t['visible'])} of the time</small></h3>
 <div class="zones">{bar}</div><div class="zl"><span>own zone {pct(z.get('own_zone'))}</span><span>neutral {pct(z.get('neutral'))}</span><span>opponent zone {pct(z.get('opponent_zone'))}</span></div>
 <dl><dt>Hub-line crossings</dt><dd>{t['crossings']} ({t['trench_crossings']} trench, {t['bump_crossings']} bump{f", {t['unclear_crossings']} unclear" if t['unclear_crossings'] else ''})</dd>
-<dt>Drove</dt><dd>{t['distance_ft']} ft seen</dd><dt>Traversal</dt><dd>{html.escape(r['field_traversal'])}</dd></dl></section>""")
+<dt>Drove</dt><dd>{t['distance_ft']} ft seen</dd><dt>Traversal</dt><dd>{html.escape(r['field_traversal'])}</dd></dl>
+<h3>Possible defense · {pressure.get("seconds", 0)} s</h3>
+<p>{spans or "No sustained close pairs observed"}</p>
+<small>Times from auto start. Proximity can include traffic. Opponents all visible for {pressure.get("all_opponents_visible", 0)} of 140 s.</small></section>""")
     s = report["score"]
-    score = (f"<div class='score'><b class='b'>{s['blue_final']}</b><span>final</span><b class='r'>{s['red_final']}</b>"
-             f"<small>after auto {s['blue_after_auto']} – {s['red_after_auto']}</small></div>") if s["blue_final"] is not None else ""
+    score = (f'<small>After auto · Blue {s["blue_after_auto"]} · Red {s["red_after_auto"]}</small>'
+             if s["blue_after_auto"] is not None else "")
     data = json.dumps({r["team"]: {"color": r["_color"], "path": r["path"]} for r in report["robots"]})
     link = f'<a class="btn" href="{html.escape(map_link)}">Open path map ›</a>' if map_link else ""
+    if "lovat" in report:
+        link += '<a class="btn" href="lovat.json">Lovat fuel data</a>'
     page = f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Scouting report · {html.escape(report['title'])}</title>
 <style>
 body{{margin:0;background:#0b1220;color:#e2e8f0;font:14px -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}}
@@ -243,6 +282,7 @@ main{{max-width:1180px;margin:auto;padding:26px}} h1{{margin:0 0 4px;font-size:2
 .score{{display:grid;grid-template-columns:auto auto auto;align-items:center;gap:6px 14px;text-align:center;background:#111a2e;border:1px solid #22314f;border-radius:14px;padding:10px 18px}}
 .score b{{font-size:30px}} .score .b{{color:#60a5fa}} .score .r{{color:#fb7185}} .score small{{grid-column:1/4;color:#94a3b8}}
 .btn{{background:#3b82f6;color:white;text-decoration:none;padding:9px 14px;border-radius:8px;font-weight:600}}
+table{{width:100%;background:#111a2e;border-radius:12px;text-align:center}}td,th{{padding:8px}}
 .grid{{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:16px}}
 .robot{{background:#111a2e;border:1px solid #22314f;border-radius:14px;padding:14px 16px}} .robot.blue{{border-top:3px solid #3b82f6}} .robot.red{{border-top:3px solid #f43f5e}}
 .robot header{{display:flex;align-items:center;gap:10px}} .robot h2{{margin:0;font-size:22px}} .dot{{width:14px;height:14px;border-radius:50%}}
@@ -256,6 +296,7 @@ dl{{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:0}} dt{{colo
 .notes{{color:#94a3b8;font-size:12.5px;margin-top:22px;line-height:1.6}} .legend{{color:#64748b;font-size:11.5px}}
 </style></head><body><main>
 <div class="top"><div><h1>{html.escape(report['title'])}</h1><div class="sub">Video scouting report · auto starts at {report['auto_start_video_s']:.1f} s of the video · positions from one camera</div></div>{score}{link}</div>
+{score_table(report)}
 <div class="grid">{''.join(cards)}</div>
 <p class="legend">Map: blue wall on the left, far side at the top. Bright line = auto, faint line = teleop.</p>
 <div class="notes">{'<br>'.join(html.escape(n) for n in report['notes'])}</div>
@@ -284,6 +325,15 @@ def main():
     cfg = load_match(a.match)
     report = build(cfg, a.run, a.calibration, a.timeline)
     a.out.mkdir(parents=True, exist_ok=True)
+    native = a.match.parent / "lovat.json"
+    if native.exists():
+        result = json.loads(native.read_text())
+        report["lovat"] = {k: result[k] for k in ("matchKey", "videoKey", "channels")}
+        (a.out / "lovat.json").write_bytes(native.read_bytes())
+    official = a.match.parent / "official.json"
+    if official.exists():
+        report["official"] = json.loads(official.read_text())
+    report["scoreboard"] = scoreboard(report)
     render_html(report, a.out, a.map_link)
     for r in report["robots"]:
         r.pop("_color", None)
