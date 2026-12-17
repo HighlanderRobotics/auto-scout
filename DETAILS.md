@@ -2483,3 +2483,17 @@ separate-match testing and rejection of uncertain fits are still required before
 connecting predictions to automatic calibration. `compare_runs.py` requires robot
 identities and cannot score this six-class landmark task; no robot-answer-key score
 or field-position accuracy is claimed. Training results are pending.
+
+### Second camera replay
+
+Run `.venv/bin/python merge_angles.py primary.mp4 secondary.mov` for a timing report, or add `--output dual.mp4` for a 2560×720, 30 fps H.264 replay. Requires FFmpeg, NumPy and SciPy. Use match clips, since memory scales with duration. Only the first audio track from the primary recording is included. Check the video before sharing, since both camera views are visible.
+
+Secondary time equals primary time plus the reported offset. For example, +37.78 trims 37.78 seconds from the secondary recording. A negative shift trims the primary. The shorter remaining picture determines the end with normal continuous audio. A manually verified `--offset SECONDS` bypasses audio analysis for silent recordings.
+
+The estimator cross-correlates changes in normalized log spectra at 10 ms intervals. It requires 12 seconds of overlap, a global peak at least eight standard deviations above the mean, and agreement within 50 ms from at least two thirds of the independently searched sections. Section strength is a peak z-score, not a probability. Edits, camera latency and clock drift can still cause visual misalignment. Check motion at both ends. This tool keeps camera coordinates separate and does not triangulate robot positions.
+
+| Recording | Shared audio | Section offsets | Agreement |
+| --- | ---: | ---: | ---: |
+| 2026 MTTD Q24 webcast and opposite sideline | 170.4 s | +37.78 to +37.79 s | 6/6 |
+
+This measures synchronization only. There is no labeled two-camera trajectory reference for this match.
