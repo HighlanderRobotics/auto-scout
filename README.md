@@ -496,3 +496,5 @@ Open `runs/my_landmark_labels/label_landmarks.html`. The exported
 ### Review a second camera
 
 Run `.venv/bin/python merge_angles.py webcast.mp4 phone.mov --output dual.mp4` to synchronize two recordings with shared sound. The side-by-side video keeps the webcast audio. See [timing checks and limitations](DETAILS.md#second-camera-replay).
+
+For synchronized 5 Hz detections from two calibrated cameras, [field fusion](DETAILS.md#two-camera-field-tracking) exports named positions and runs optional simulated camera outages.

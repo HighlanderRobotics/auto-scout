@@ -2497,3 +2497,19 @@ The estimator cross-correlates changes in normalized log spectra at 10 ms interv
 | 2026 MTTD Q24 webcast and opposite sideline | 170.4 s | +37.78 to +37.79 s | 6/6 |
 
 This measures synchronization only. There is no labeled two-camera trajectory reference for this match.
+
+### Two-camera field tracking
+
+Run `.venv/bin/python field_fusion.py INPUT INPUT/sightings.csv INPUT/calibration.json NEW_OUTPUT --test-gaps` on aligned 5 Hz samples. This offline research tool expects detections and accepted bumper reads prepared separately.
+
+* The calibration JSON has `start` (time of sample zero in seconds), `begin` inclusive and `end` exclusive in replay seconds, and two `cameras` in front, phone order. Each has a directory `name`, a 3×3 `matrix` mapping full-frame pixels to inches (blue wall x=0, far broadcast rail y=0), and optional `exclude` rectangles [left, top, right, bottom] for the bottom center of static false positives. Convert percent-based matrices to inches before use.
+* Each camera directory contains det.jsonl with one JSON list per frame, including empty lists. Each detection supplies `box` [left, top, right, bottom], `c` detector confidence, `color` alliance and `share` color fraction. Sightings CSV starts with a header followed by replay seconds, secondary seconds, team, front box, phone box. Boxes are JSON arrays matching detections exactly, or blank.
+* At each tick, associate same-color observations within 34 inches one-to-one and average by confidence. Link fragments by motion with at most one missing tick. Transfer names up to two seconds in either direction, skipping ambiguous ties. tracks.csv includes only detection-backed positions. Look at source, fragment and anchor distance before interpreting a path. A zero anchor distance means a direct number read.
+* checks.csv hides two-second blocks of OCR from both cameras, keeping the boxes. Each reference is the average of the available OCR-identified projections. Optional occlusions.csv and blackouts.csv mask one frame and five frames respectively, rotating through five phases in each direction. Helper OCR is hidden during each gap. Score against the removed view's projected box. Single-view recovery uses interpolation between named endpoints. Combined recovery prefers an available detection and falls back to interpolation. Blank errors mean no estimate.
+
+| MTTD Q24, replay 4–167 s | Broadcast wide | Phone | Combined |
+| --- | ---: | ---: | ---: |
+| Named samples out of 4,890 possible | 294 | 583 | 884 |
+| Withheld identities within 30 inches out of 251 | 37 | 187 | 209 |
+
+The union of the independently named samples contained 819 distinct team-times. With both outage directions pooled, the one-second test recovered 142/263 within 30 inches using one camera and 190/263 with fusion. For single missing frames both recovered 224/263. On 143 one-second cases where both returned a position, median discrepancy from the hidden view was 1.4 inches for interpolation and 8.1 for fusion. These are consistency checks against noisy camera projections, not ground truth. The same team-time can be tested in both directions. All 12 simultaneous exact number matches were for 5924. Two of six robots lacked usable reads. Fixed calibrations, partial occlusion, color errors and identity switches limit generalization.
