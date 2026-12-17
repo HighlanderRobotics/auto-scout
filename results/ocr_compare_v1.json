@@ -1,0 +1,198 @@
+{
+ "what": "Local text readers for the Windows port: Apple Vision (Swift tools) vs RapidOCR 3.10.1 (PP-OCRv6 small, PyTorch CPU). No API calls, $0.",
+ "machine": "MacBook Air (Apple silicon, fanless; speeds approximate)",
+ "rapid_settings": {
+  "teams": "default text-finding size (short side 736 px), turn check off",
+  "overlay": "short side 345 px (1.5x), turn check off"
+ },
+ "bumpers_checked_crops": {
+  "apple": {
+   "crops_per_s": 38.19,
+   "checked_crops": 118,
+   "right": 16,
+   "wrong": 0,
+   "right_only": 16,
+   "no_read": 102,
+   "unknown_crops": 61,
+   "unknown_with_team_read": 0,
+   "right_rate": 0.136,
+   "wrong_rate": 0.0
+  },
+  "rapid": {
+   "crops_per_s": 4.67,
+   "checked_crops": 118,
+   "right": 81,
+   "wrong": 1,
+   "right_only": 80,
+   "no_read": 37,
+   "unknown_crops": 61,
+   "unknown_with_team_read": 0,
+   "right_rate": 0.686,
+   "wrong_rate": 0.008
+  }
+ },
+ "overlay": {
+  "norcal_qm3": {
+   "images": 214,
+   "readers": {
+    "apple": {
+     "images_per_s": 30.58,
+     "coarse_auto_start": 6.0,
+     "clock_read": 179,
+     "both_scores_read": 168,
+     "frames_all_six_teams": 177,
+     "blue_teams_wrong": 0,
+     "red_teams_wrong": 0
+    },
+    "rapid": {
+     "images_per_s": 2.72,
+     "coarse_auto_start": 6.0,
+     "clock_read": 179,
+     "both_scores_read": 179,
+     "frames_all_six_teams": 179,
+     "blue_teams_wrong": 0,
+     "red_teams_wrong": 0
+    }
+   },
+   "conflicting_values": 0
+  },
+  "2026cagle_qm37": {
+   "images": 215,
+   "readers": {
+    "apple": {
+     "images_per_s": 19.35,
+     "coarse_auto_start": 7.0,
+     "clock_read": 181,
+     "both_scores_read": 168,
+     "frames_all_six_teams": 181,
+     "blue_teams_wrong": 0,
+     "red_teams_wrong": 0
+    },
+    "rapid": {
+     "images_per_s": 2.81,
+     "coarse_auto_start": 7.0,
+     "clock_read": 181,
+     "both_scores_read": 192,
+     "frames_all_six_teams": 180,
+     "blue_teams_wrong": 0,
+     "red_teams_wrong": 0
+    }
+   },
+   "conflicting_values": 0
+  },
+  "2026nytr": {
+   "images": 214,
+   "readers": {
+    "apple": {
+     "images_per_s": 25.1,
+     "coarse_auto_start": 7.0,
+     "clock_read": 180,
+     "both_scores_read": 167,
+     "frames_all_six_teams": 180,
+     "blue_teams_wrong": 0,
+     "red_teams_wrong": 0
+    },
+    "rapid": {
+     "images_per_s": 2.24,
+     "coarse_auto_start": 7.0,
+     "clock_read": 180,
+     "both_scores_read": 179,
+     "frames_all_six_teams": 180,
+     "blue_teams_wrong": 0,
+     "red_teams_wrong": 0
+    }
+   },
+   "conflicting_values": 0
+  }
+ },
+ "full_match": {
+  "einstein": {
+   "reference": "track/final (mentor-checked, 5.5-30 s)",
+   "apple": {
+    "correct": 595,
+    "wrong": 0,
+    "unknown": 30,
+    "missing": 94,
+    "name_switches": 0
+   },
+   "rapid": {
+    "correct": 595,
+    "wrong": 0,
+    "unknown": 30,
+    "missing": 94,
+    "name_switches": 0
+   },
+   "ocr_roster_reads": {
+    "apple": 397,
+    "rapid": 936
+   },
+   "teams_ever_read": {
+    "apple": 5,
+    "rapid": 6
+   },
+   "holdout_4_blocks": {
+    "apple": {
+     "correct": 360,
+     "wrong": 10,
+     "unknown": 22
+    },
+    "rapid": {
+     "correct": 802,
+     "wrong": 13,
+     "unknown": 47
+    }
+   },
+   "whole_match_boxes": {
+    "same_name": 3133,
+    "different_name": 0,
+    "named_only_apple": 21,
+    "named_only_rapid": 14
+   }
+  },
+  "norcal_qm3": {
+   "reference": "configs/identity_norcal_qm3_checkpoints (agent-reviewed)",
+   "apple": {
+    "correct": 17,
+    "wrong": 0,
+    "unknown": 0,
+    "missing": 3,
+    "name_switches": 0
+   },
+   "rapid": {
+    "correct": 16,
+    "wrong": 0,
+    "unknown": 1,
+    "missing": 3,
+    "name_switches": 0
+   },
+   "ocr_roster_reads": {
+    "apple": 62,
+    "rapid": 758
+   },
+   "holdout_4_blocks": {
+    "apple": {
+     "correct": 58,
+     "wrong": 2,
+     "unknown": 2
+    },
+    "rapid": {
+     "correct": 686,
+     "wrong": 15,
+     "unknown": 19
+    }
+   },
+   "whole_match_boxes": {
+    "same_name": 2892,
+    "different_name": 12,
+    "named_only_apple": 55,
+    "named_only_rapid": 10
+   },
+   "different_name_by_eye": "4 pieces / 12 boxes: rapid right on 3 pieces (7 boxes, blue 2204), apple right on 1 piece (5 boxes)",
+   "bumper_ocr_minutes": {
+    "apple": 1.9,
+    "rapid": 23.9
+   }
+  }
+ },
+ "decision": "RapidOCR on Windows and Linux (as good or better everywhere; far more bumper reads). Apple Vision stays the Mac default (same final names, about 10x faster). OCR_READER=rapid switches a Mac to RapidOCR."
+}

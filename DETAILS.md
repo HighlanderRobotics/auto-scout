@@ -878,6 +878,57 @@ jobs, so its timing is unsuitable for a direct speed comparison.
 changes. To check stability across two solves on identical detections, use
 `compare_runs.py --local OLD/predictions train NEW/predictions frozen`.
 
+## Windows port: text readers (2026-12-15)
+
+> **Update (2026-12-17):** the pipeline now reads text through `local_ocr.py` from PR #18 (batched bumper crops; Apple Vision on Mac, RapidOCR on ONNX Runtime elsewhere). `ocr_reader.py` is kept only for `compare_ocr.py`, so the results below stay reproducible; `OCR_READER` no longer changes what `consistent_ids.py` or `scout_match.py` use. Our bumper results (RapidOCR 81 vs Apple Vision 16 of 118 crops) were measured one crop at a time, not with #18's batching.
+
+The app reads text twice: the broadcast overlay (clock, scores, team numbers) in `scout_match.py`
+and robot bumpers in `consistent_ids.py`. Both used Apple Vision (Swift, macOS only). `ocr_reader.py`
+now gives both one interface with two readers, all local and free:
+
+| Reader | Where | How |
+|---|---|---|
+| `apple` | macOS default | Apple Vision through the compiled Swift tools in `bin/` (`swift_tools.py`) |
+| `rapid` | Windows and Linux default | RapidOCR (PaddleOCR PP-OCRv6 small models, about 20 MB, downloaded on first use) on PyTorch CPU |
+
+`OCR_READER=rapid` (or `apple`) overrides the default. ONNX Runtime has no Python 3.15 build yet,
+so RapidOCR runs on PyTorch, which the detector already needs. RapidOCR settings (measured below):
+bumpers keep the default text-finding size (short side 736 px; small digits need it: 81 vs 65 of 118
+right without it); the overlay strip uses 1.5x (short side 345 px; the default 3.2x was about 25x
+slower for the same text, and 1x missed small team numbers); the 180-degree turn check is off.
+`scout_match.parse_tokens` now counts a team number read twice on one side once (RapidOCR also
+reads a small team mark beside the name on some overlays).
+
+```bash
+.venv/bin/pip install rapidocr   # only for compare_ocr.py
+.venv/bin/python -u compare_ocr.py bumpers --out runs/ocr_compare_v1     # 179 checked NorCal crops
+.venv/bin/python -u compare_ocr.py overlay --out runs/ocr_compare_v1 --match norcal_qm3 2026cagle_qm37 2026nytr
+# The full-match comparison was run before #18 with OCR_READER=rapid; consistent_ids.py now uses local_ocr.py.
+```
+
+**Results** (`results/ocr_compare_v1.json`, MacBook Air CPU, speeds approximate):
+
+| Test | Apple Vision | RapidOCR |
+|---|---|---|
+| Bumpers: 118 checked NorCal crops (QM3/QM11/QM13), right team read | 16 (14%), 0 wrong | **81 (69%)**, 1 "wrong" (a neighbour's 2204 really in the crop) |
+| Overlay, 3 matches, 643 images: clock / auto start | 540 / same | 540 / same |
+| Overlay: both scores read | 503 | **550**, never a different value |
+| Overlay: all six teams read | 538 | **539**, 0 wrong teams |
+| Einstein full match, mentor key (5.5–30 s) | 595 correct, 0 wrong, 30 unknown, 94 no box | same |
+| Einstein whole match: roster numbers read / teams ever read | 397 / 5 of 6 | **936 / 6 of 6** |
+| Einstein whole match names | 3133 boxes same name, 0 different | |
+| NorCal QM3 checkpoints (20 boxes) | 17 correct, 0 wrong | 16 correct, 0 wrong, 1 unknown |
+| NorCal QM3 roster numbers read | 62 | **758** |
+| NorCal QM3 whole match names | 2892 same, 12 different (by eye: RapidOCR right on 7, Apple on 5) | |
+| Hold-out (hide reads by quarter; scored against that reader's own reads) | Einstein 360/10/22, NorCal 58/2/2 | Einstein 802/13/47, NorCal 686/15/19 |
+| Speed | bumpers 38 crops/s, overlay 25 images/s | bumpers 4.7 crops/s, overlay 2.7 images/s |
+
+RapidOCR reads bumpers far better, the overlay as well or better, and the finished team names come
+out the same (the solver fills missing reads by elimination and appearance). It is about 10x slower:
+on NorCal QM3 the bumper step took 24 min against 2 min. Decision: RapidOCR on Windows and Linux;
+Apple Vision stays the Mac default for speed. Possible speed-ups for later: ONNX Runtime once it
+supports the Python version, batching crops, reading only a few crops per track.
+
 ## Consistent team identity (2026-12-12)
 
 **Problem.** Team names on robots were inconsistent: the local pipelines (`team_paths.py`,
@@ -1800,6 +1851,7 @@ Everything in a Lovat report is built from three inputs:
 | consistent ids v1 (local_robot_v1) | Local tracklets + per-match appearance + global solver | `consistent_ids.py`; bumper OCR/color; no Claude needed | Clip: 595 correct, 0 wrong, 30 unknown, 94 no box; same 100 frames 82% vs previous best 65%; full-match hold-out 360/10/22 | Detector unchanged | $0 API | $0 API; 93% of full-match boxes named, all six teams |
 | consistent ids v1 + gap bridge | Fill 0.3-4 s gaps with low-confidence detections (speed, overlap and bumper-color checks) | `gap_bridge.py` | Clip: 644 correct, 0 wrong, 30 unknown, 45 no box, 0 switches | Detector unchanged | $0 API | $0 API; robots under trenches now on the map |
 | consistent ids v1 (temporal detector) | Same, temporal_multicamera_v1 boxes | Also NorCal QM3 | Clip: 611 correct, 14 wrong (overlapping-robot boxes); NorCal 17/20 correct, 0 wrong; hold-out 337/5/12 (Einstein), 58/2/2 (NorCal) | Detector unchanged | $0 API; optional keyframe test $0.1798 | $0 API; 94% of Einstein boxes named |
+| consistent ids v1, RapidOCR bumpers | Same, `OCR_READER=rapid` (Windows reader) | `ocr_reader.py`; `results/ocr_compare_v1.json` | Clip: 595 correct, 0 wrong, 30 unknown, 94 no box (same as Apple Vision); whole match 3133 boxes same name, 0 different; NorCal checkpoints 16/0/1 vs 17/0/0 | Detector unchanged | $0 API | $0 API; bumper reading about 10x slower than Apple Vision |
 | Hybrid shooting pilot | Claude soft-label initialization + local motion head; separate alliance fuel regressor | Human review/export/retraining; 8 weak action examples; numerical head 375 train / 194 separate-match OCR-target checks | Not an identity score; no verified shooting/attempt-count accuracy yet | Human-highlighted subjects; main-view pilot | $0 local inference; $0.1723 new Claude teaching total | No per-robot match-total claim; alliance numerical MAE 1.8267 against weak OCR targets only |
 | NorCal identity student v1 | Frozen ResNet18 + HSV, trained ridge identity head | 41 reviewed/enrollment source crops; detector fixed; experimental | QM3 later: 3/7 correct, 0 wrong, 4 unknown; QM13 transfer: 0/4 named | Same frozen detector boxes; not an independent detection score | $0 API inference; $0.7318 new V1 teaching/audit spend | Not measured; sparse identity check only |
 | NorCal identity student v2 | Same features/head/settings; 180 source crops | More QM3/QM11/QM13 early data; no default promotion | Fresh QM3: 3/9 correct, 0 wrong, 5 unknown, 1 missing (baseline 1/9); raw QM13 regression has 1 wrong, suppressed by post-hoc OCR veto | Same frozen detector boxes; no complete-path claim | $0 API inference; $0.8990 whole new phase plus $0.01 reserve | Not measured; sparse checks only |
