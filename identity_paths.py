@@ -95,6 +95,7 @@ def main():
                    help="predictions folder inside --run; default predictions_bridged (gap_bridge.py) if present, else predictions")
     p.add_argument("--center-offset-in", type=float, default=15.0,
                    help="inches from the near bumper edge (box bottom) to the robot center, away from the camera")
+    p.add_argument("--compact", action="store_true", help="Interactive map and coordinates only")
     p.add_argument("--out", type=Path, required=True)
     a = p.parse_args()
     if a.out.exists():
@@ -104,6 +105,10 @@ def main():
     print(f"using {a.run / name}", flush=True)
     data = build(cfg, a.run / name, a.calibration, a.start, a.duration, a.video, a.center_offset_in)
     a.out.mkdir(parents=True)
+    if a.compact:
+        data["compact"] = True
+        render_animation(data, a.out)
+        return
     from render_team_boxes import render_team_boxes
     render_team_boxes(data, a.video, a.out / "team_boxes.mp4")
     data["team_video"] = "team_boxes.mp4"

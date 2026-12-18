@@ -42,6 +42,10 @@
           <small class="hint">Check the camera on one match first. Select only videos with the same field view.</small>
           <label for="eventNaming">Robot naming</label>
           <select id="eventNaming"></select>
+          <label><input type="checkbox" id="eventCompact" checked> Compact storage · keep reports and interactive paths</label>
+          <small class="hint">After a verified report, remove this job’s downloaded video, extracted frames, bumper crops and model caches. Skip video exports. Original local files stay untouched.</small>
+          <label><input type="checkbox" id="eventLovat"> Run Lovat fuel OCR on the same video</label>
+          <small class="hint">Requires the local Lovat service. Raw alliance counts may differ from official scores.</small>
           <div class="inline"><button type="button" class="ghost" id="eventAll">Select all available</button><button type="button" class="ghost" id="eventNone">Clear</button></div>
           <div id="eventRows"></div>
           <small id="eventSpace" class="hint"></small>
@@ -100,6 +104,7 @@
           <option value="quick">Quicker · 800 steps</option>
           <option value="frozen">Fast · no retraining (experimental)</option>
       </select>
+      <label><input type="checkbox" id="mLovat"> Lovat fuel OCR</label>
       <span class="error" id="mError"></span><button class="primary big" id="mStart">Start scouting</button></div>
   </section>
 

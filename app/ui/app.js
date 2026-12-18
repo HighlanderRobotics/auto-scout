@@ -355,7 +355,7 @@ $('#mStart').onclick = async () => {
   const blue = [...document.querySelectorAll('.team[data-side=blue]')].map(e => e.value.trim());
   const red = [...document.querySelectorAll('.team[data-side=red]')].map(e => e.value.trim());
   try {
-    const job = await api(`/api/scout/${encodeURIComponent(cal.name)}/start`, {blue, red, naming: $('#mNaming').value});
+    const job = await api(`/api/scout/${encodeURIComponent(cal.name)}/start`, {blue, red, naming: $('#mNaming').value, lovat: $('#mLovat').checked});
     selectedJob = job.id; await refresh(); show('jobs');
   } catch (e) { $('#mError').textContent = e.message; }
 };
@@ -376,12 +376,12 @@ function updateSelection() {
   const count = selectedMatches().length;
   $('#eventStart').disabled = !count || !$('#eventCal').value || preview.free < 2;
   $('#eventStart').textContent = 'Scout ' + count + ' selected';
-  const estimate = Math.ceil(count * 0.75);
+  const estimate = Math.ceil(count * ($('#eventCompact').checked ? 0.02 : 1));
   $('#eventSpace').textContent = preview.free + ' GiB free · roughly ' + estimate +
-    ' GiB needed based on Glendale QM8. ' + (estimate + 2 > preview.free ? 'Choose fewer matches or free space. ' : '') +
+    ' GiB retained, plus temporary working space. ' + (estimate + 2 > preview.free ? 'Choose fewer matches or free space. ' : '') +
     'Each new match requires at least 2 GiB free to start.';
 }
-$('#eventRows').onchange = $('#eventCal').onchange = updateSelection;
+$('#eventCompact').onchange = $('#eventRows').onchange = $('#eventCal').onchange = updateSelection;
 for (const id of ['eventAll', 'eventNone']) {
   $('#' + id).onclick = () => {
     document.querySelectorAll('#eventRows input:enabled').forEach(el => el.checked = id === 'eventAll');
@@ -414,7 +414,8 @@ $('#eventForm').onsubmit = async e => {
 $('#eventStart').onclick = async () => {
   $('#eventStart').disabled = true;
   try {
-    const batch = await api('/api/event/start', {...preview.body, digest: preview.digest, selected: selectedMatches(),
+    const batch = await api('/api/event/start', {...preview.body, digest: preview.digest,
+      compact: $('#eventCompact').checked, lovat: $('#eventLovat').checked, selected: selectedMatches(),
       calibration: $('#eventCal').value, naming: $('#eventNaming').value});
     resetPreview();
     selectedJob = batch.first;
@@ -435,13 +436,22 @@ function renderBatches() {
     const row = document.createElement('div');
     row.className = 'inline';
     row.textContent = event + ' · ' + ['done','running','queued','failed','cancelled'].map(s => n(s) + ' ' + s).join(' · ');
-    if (n('queued')) {
-      const stop = document.createElement('button');
-      stop.className = 'ghost';
-      stop.textContent = 'Cancel waiting matches';
-      stop.onclick = async () => { await api('/api/event/cancel', {event}); await refresh(); };
-      row.append(stop);
+    function control(action, label) {
+      const button = document.createElement('button');
+      button.className = 'ghost';
+      button.textContent = label;
+      button.onclick = async () => {
+        try { await api('/api/event/' + action, {event}); await refresh(); }
+        catch (e) { toast(e.message); }
+      };
+      row.append(button);
     }
+    if (state.paused.includes(event)) {
+      row.append(' · Paused after current step ');
+      control('resume', 'Resume');
+    } else if (n('running') || n('queued')) control('pause', 'Pause after step');
+    if (n('failed')) control('restart', 'Retry failed');
+    if (n('queued')) control('cancel', 'Cancel waiting matches');
     box.append(row);
   }
 }

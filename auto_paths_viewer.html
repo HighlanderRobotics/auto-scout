@@ -57,7 +57,7 @@ function draw(){ctx.fillStyle='#0b1220';ctx.fillRect(0,0,1000,560);ctx.fillStyle
  for(const track of displayTracks()){if(hidden.has(track.id))continue;const visible=track.points.filter(p=>p.t<=current&&p.t>=current-duration);const color=`rgb(${track.color})`;ctx.strokeStyle=color;ctx.lineWidth=3;for(let i=1;i<visible.length;i++){const a=visible[i-1],b=visible[i];if(!connected(a,b))continue;ctx.beginPath();ctx.moveTo(...point(a));ctx.lineTo(...point(b));ctx.stroke()}
  const before=track.points.filter(p=>p.t<=current).at(-1);if(!before||current-before.t>Math.min(data.max_gap_s,.35))continue;const after=track.points.find(p=>p.t>current);let pos=before;if(after&&connected(before,after)){const k=(current-before.t)/(after.t-before.t);pos={x:before.x+(after.x-before.x)*k,y:before.y+(after.y-before.y)*k}}const [x,y]=point(pos);ctx.fillStyle=color;ctx.beginPath();ctx.arc(x,y,7,0,Math.PI*2);ctx.fill();ctx.strokeStyle='white';ctx.lineWidth=1.5;ctx.stroke();ctx.font='bold 17px system-ui';ctx.fillText(track.id,x+10,y-8)}
 seek.value=current;clock.textContent=current.toFixed(1)+' / '+data.duration.toFixed(1)+'s';}
-async function toggle(){running=!running;last=performance.now();if(running){if(current>=data.duration){current=0;video.currentTime=0}try{video.playbackRate=Number(document.getElementById('speed').value);await video.play();fallback=false}catch(e){fallback=true}}else video.pause();play.textContent=running?'Pause':'Play';}
+async function toggle(){running=!running;last=performance.now();if(running){if(current>=data.duration){current=0;video.currentTime=0}if(data.compact){fallback=true}else try{video.playbackRate=Number(document.getElementById('speed').value);await video.play();fallback=false}catch(e){fallback=true}}else video.pause();play.textContent=running?'Pause':'Play';}
 play.onclick=toggle;document.getElementById('restart').onclick=()=>{current=0;video.currentTime=0;draw()};seek.oninput=()=>{current=Number(seek.value);video.currentTime=current;draw()};document.getElementById('speed').onchange=()=>{video.playbackRate=Number(document.getElementById('speed').value)};document.getElementById('trail').onchange=draw;
 video.onerror=()=>{fallback=true};video.onended=()=>{running=false;current=data.duration;play.textContent='Play';draw()};
 function tick(now){if(running){if(fallback)current=Math.min(data.duration,current+(now-last)/1000*Number(document.getElementById('speed').value));else current=video.currentTime;if(current>=data.duration){running=false;video.pause();play.textContent='Play'}draw()}last=now;requestAnimationFrame(tick)}draw();requestAnimationFrame(tick);
@@ -83,6 +83,13 @@ if(data.video_id_space==='raw_id'){
 if(data.video_id_space==='team'){
  document.querySelector('video + small').textContent='Video labels and field paths share the predicted team identities. Hidden-position estimates are not detector observations.';
  document.querySelector('a[href="debug/animation.html"]')?.remove();
+}
+if(data.compact){
+ video.removeAttribute('src');
+ video.closest('section').style.display='none';
+ document.getElementById('panes').style.gridTemplateColumns='1fr';
+ document.getElementById('view').closest('label').hidden=true;
+ document.getElementById('box-video').parentElement.innerHTML='<a href="paths.json">Raw coordinates</a>';
 }
 if(data.team_video){
  video.src=data.team_video;

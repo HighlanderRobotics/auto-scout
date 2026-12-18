@@ -94,7 +94,8 @@ def list_maps():
         html = p / "animation.html"
         if p.name.endswith("_share"):
             continue
-        data = read_json(p / "paths.json") if html.is_file() else None
+        summary = p / "map_summary.json"
+        data = read_json(summary if summary.is_file() else p / "paths.json") if html.is_file() else None
         if not data:
             continue
         teams = [{"id": t["id"], "color": t.get("color")} for t in data.get("tracks", [])]
@@ -146,6 +147,9 @@ class Job:
         env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONPATH=str(ROOT))
         with self.log_path.open("a") as log:
             for step in self.iter_steps():
+                if self.meta.get("event"):
+                    with QUEUE.cv:
+                        QUEUE.cv.wait_for(lambda: self.cancelled or self.meta["event"] not in QUEUE.paused)
                 if self.cancelled:
                     step["status"] = "skipped"
                     continue
@@ -186,6 +190,8 @@ class JobQueue:
     def __init__(self):
         self.jobs, self.order = {}, []
         self.cv = threading.Condition()
+        self.paused = set()
+        self.closing = False
         threading.Thread(target=self.worker, daemon=True).start()
 
     def add(self, job):
@@ -198,9 +204,11 @@ class JobQueue:
     def worker(self):
         while True:
             with self.cv:
-                while not any(self.jobs[i].status == "queued" for i in self.order):
-                    self.cv.wait()
-                job = next(self.jobs[i] for i in self.order if self.jobs[i].status == "queued")
+                def available():
+                    return next((j for j in self.jobs.values() if not self.closing and j.status == "queued"
+                                 and j.meta.get("event") not in self.paused), None)
+                job = self.cv.wait_for(available)
+                job.status = "running"
             try:
                 if not job.cancelled:
                     job.run()
@@ -208,8 +216,27 @@ class JobQueue:
             except Exception as e:  # keep the queue alive; report on the job
                 job.status, job.error = "failed", f"{type(e).__name__}: {e}"
 
+            finally:
+                if isinstance(job, TournamentJob):
+                    with self.cv:
+                        try:
+                            save_pending()
+                        except OSError as exc:
+                            self.paused.add(job.meta["event"])
+                            job.error = f"Could not save queue: {exc}"
+
+    def shutdown(self):
+        with self.cv:
+            self.closing = True
+            # The last checkpoint still includes the running job. Restore it
+            # paused under a fresh attempt on the next launch.
+            for job in self.jobs.values():
+                if job.status == "running":
+                    job.cancel()
+            self.cv.notify_all()
+
     def busy(self):
-        return any(j.status in ("queued", "running") for j in self.jobs.values())
+        return any(j.status in ("queued", "running") for j in list(self.jobs.values()))
 
 
 QUEUE = JobQueue()
@@ -432,6 +459,14 @@ def plan_scout(name, body):
              ("Write the scouting report", [py, "-u", "scout_report.py", "--match", m, "--run", rel_new(ids), "--calibration", cal,
                                             "--timeline", rel(d / "timeline.json"), "--map-link", f"../{mp.name}/animation.html",
                                             "--out", rel_new(rep)])]
+    if body.get("lovat") is True:
+        import lovat_ocr
+        if not (lovat_ocr.BINARY.is_file() and lovat_ocr.TEMPLATE.is_file()):
+            raise ValueError("Install the Lovat service and template in bin/lovat first.")
+        source = meta.get("source", "")
+        video = re.search(r"(?:youtu\.be/|[?&]v=)([a-zA-Z0-9_-]{11})", source)
+        steps.insert(0, ("Read Lovat fuel counters",
+                         [py, "-u", "lovat_ocr.py", rel(d), name, video[1] if video else "", *blue, *red]))
     return Job(name, steps, {"kind": "scout", "scout": name, "match": m, "video": meta["video"], "start": meta["auto_start"],
                              "duration": scout_match.MATCH_S, "ids_run": ids.name, "map": mp.name, "report": rep.name})
 
@@ -484,7 +519,17 @@ def event_rows(body):
             status = "incomplete roster"
         elif not video:
             status = "no video"
-        result.append(dict(key=name, event=event, video=video, status=status, **teams))
+        official = {}
+        for side in ("blue", "red"):
+            total = row["alliances"][side].get("score")
+            breakdown = row.get("score_breakdown") or {}
+            try:
+                fuel = breakdown[side]["hubScore"]["totalCount"]
+            except (KeyError, TypeError):
+                fuel = None
+            official[side] = {k: v for k, v in (("total", total), ("fuel", fuel))
+                              if type(v) is int and v >= 0}
+        result.append(dict(key=name, event=event, video=video, status=status, official=official, **teams))
 
     def order(row):
         code = row["key"].split("_")[1]
@@ -527,8 +572,107 @@ def event_plan(rows):
     return rows
 
 
+def save_pending():
+    """Persist inputs, never subprocess commands. Caller holds QUEUE.cv."""
+    if getattr(QUEUE, "closing", False):
+        return
+    jobs = [j.settings() for j in QUEUE.jobs.values()
+            if isinstance(j, TournamentJob) and j.status in ("running", "queued", "failed")]
+    path = RUNS / "tournament-queue.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(jobs))
+    tmp.replace(path)
+
+
+def rebuild(settings):
+    row = settings["row"]
+    body = dict(event=row["event"], matches=[dict(key=row["key"], event_key=row["event"],
+                alliances={s: dict(team_keys=row[s]) for s in ("blue", "red")},
+                videos=[dict(type="youtube", key=row["video"])])])
+    current = event_plan(event_rows(body))[0]
+    current["official"] = row.get("official", {})
+    if current["status"] != "ready":
+        return None
+    if settings["calibration"] not in [c["path"] for c in list_calibrations()]:
+        raise ValueError("Saved calibration missing. Preview the event again.")
+    naming_flags(settings)
+    return TournamentJob(current, settings["calibration"], settings["naming"],
+                         settings["compact"], settings["lovat"])
+
+
+def restore_pending():
+    with QUEUE.cv:
+        for item in read_json(RUNS / "tournament-queue.json") or []:
+            try:
+                job = rebuild(item)
+                if job:
+                    QUEUE.paused.add(job.meta["event"])
+                    QUEUE.add(job)
+            except (ValueError, TypeError, KeyError, AttributeError) as exc:
+                print("Could not restore tournament entry:", exc)
+
+
+def control_event(action, event):
+    with QUEUE.cv:
+        jobs = [j for j in QUEUE.jobs.values() if event and j.meta.get("event") == event]
+        if not jobs:
+            raise ValueError("No matching tournament jobs.")
+        if action == "pause":
+            QUEUE.paused.add(event)
+        elif action == "resume":
+            QUEUE.paused.discard(event)
+        elif action == "cancel":
+            for job in jobs:
+                if job.status == "queued":
+                    job.cancel()
+            if not any(j.status == "running" for j in jobs):
+                QUEUE.paused.discard(event)
+        elif action == "restart":
+            for job in jobs:
+                if job.status == "failed":
+                    replacement = rebuild(job.settings())
+                    if replacement:
+                        QUEUE.add(replacement)
+                    job.status = "cancelled"
+        save_pending()
+        QUEUE.cv.notify_all()
+
+
+def clean_tournament(job):
+    """Drop only generated caches from a fresh job, after checking retained artifacts."""
+    name = job.name
+    d = match_dir(name)
+    ids, mp, rep = [RUNS / f"{name}_{s}" for s in ("ids", "map", "scout")]
+    if any(p.is_symlink() for p in (MATCHES, RUNS, d, ids, mp, rep)):
+        raise ValueError("Refusing cleanup through a symbolic link.")
+    meta = read_json(d / "match.json") or {}
+    robots = (read_json(rep / "report.json") or {}).get("robots", [])
+    teams = job.row["blue"] + job.row["red"]
+    paths = read_json(mp / "paths.json") or {}
+    if (meta.get("source") != job.meta["source"] or sorted(r["team"] for r in robots) != sorted(teams)
+            or not any(r.get("path") for r in robots)
+            or not paths.get("tracks")
+            or not (mp / "animation.html").is_file() or not (rep / "report.html").is_file()
+            or (job.lovat and not (read_json(rep / "lovat.json") or {}).get("channels"))):
+        raise ValueError("Output verification failed. Preserved working files.")
+    for folder, pattern in ((d / "frames", r"f_\d+\.jpg"), (ids / "ocr_crops", r"d\d+_\d+\.jpg")):
+        if folder.is_dir() and not folder.is_symlink():
+            for p in folder.iterdir():
+                if re.fullmatch(pattern, p.name) and p.is_file() and not p.is_symlink():
+                    p.unlink()
+    for path in (d / "video.mp4", ids / "metric_net.pt", ids / "metric_embeddings.npz"):
+        if path.is_file() and not path.is_symlink():
+            path.unlink()
+    summary = {key: paths.get(key) for key in ("title", "duration")}
+    summary["tracks"] = [dict(id=t["id"], color=t.get("color")) for t in paths["tracks"]]
+    (mp / "map_summary.json").write_text(json.dumps(summary))
+    (d / "compact.json").write_text(json.dumps({"source": meta["source"], "cleaned": time.time()}))
+
+
 class TournamentJob(Job):
-    def __init__(self, row, calibration, naming):
+    def __init__(self, row, calibration, naming, compact=False, lovat=False):
+        self.compact, self.lovat = compact, lovat
         self.row, self.calibration, self.naming = row, calibration, naming
         name = row["name"]
         source = "https://www.youtube.com/watch?v=" + row["video"]
@@ -536,9 +680,24 @@ class TournamentJob(Job):
         super().__init__(name, [], dict(prep.meta, kind="event", event=row["event"], match_key=row["key"]))
         self.steps = prep.steps
 
+    def settings(self):
+        return dict(row=self.row, calibration=self.calibration, naming=self.naming,
+                    compact=self.compact, lovat=self.lovat)
+
     def iter_steps(self):
+        if self.lovat:
+            import lovat_ocr
+            if not lovat_ocr.BINARY.is_file() or not lovat_ocr.TEMPLATE.is_file():
+                raise ValueError("Missing local Lovat OCR installation.")
+        if match_dir(self.name).exists():
+            raise ValueError("Match folder already exists. Restart with a new attempt.")
         if shutil.disk_usage(ROOT).free < 2 * 1024**3:
+            with QUEUE.cv:
+                QUEUE.paused.add(self.row["event"])
             raise ValueError("Less than 2 GiB free. Free space and preview the event again.")
+        # Reserve a fresh directory. Even a concurrent external creator cannot
+        # turn an existing folder into a cleanup target.
+        match_dir(self.name).mkdir(parents=True, exist_ok=False)
         yield self.steps[0]
         if self.cancelled:
             return
@@ -550,11 +709,24 @@ class TournamentJob(Job):
                 raise ValueError(f"{side.title()} overlay disagrees with TBA. Check the video manually.")
         if (d / "calibration.json").exists():
             raise ValueError("Camera already configured. Continue this match manually.")
+        (d / "official.json").write_text(json.dumps(self.row["official"]))
+        if self.lovat:
+            cmd = [python(), "-u", "lovat_ocr.py", rel(d), self.row["key"], self.row["video"],
+                   *self.row["blue"], *self.row["red"]]
+            self.steps.append(dict(title="Read Lovat fuel counters", cmd=cmd, status="pending",
+                                   started=None, ended=None))
+            yield self.steps[-1]
+            if self.cancelled:
+                return
         shutil.copyfile(ROOT / self.calibration, d / "calibration.json")
         scout = plan_scout(self.name, dict(self.row, naming=self.naming))
         self.meta.update(scout.meta)
+        if self.compact:
+            next(s for s in scout.steps if "identity_paths.py" in s["cmd"])["cmd"].append("--compact")
         self.steps.extend(scout.steps)
         yield from scout.steps
+        if self.compact and not self.cancelled and all(s["status"] == "done" for s in self.steps):
+            clean_tournament(self)
 
 
 def tournament(body, start=False):
@@ -579,9 +751,20 @@ def tournament(body, start=False):
             raise ValueError("Match availability changed. Preview the event again.")
         if free < 2:
             raise ValueError("Free at least 2 GiB before starting.")
-        jobs = [TournamentJob(r, calibration, body.get("naming", "standard")) for r in eligible]
+        import lovat_ocr
+        lovat = body.get("lovat") is True
+        if lovat and not (lovat_ocr.BINARY.is_file() and lovat_ocr.TEMPLATE.is_file()):
+            raise ValueError("Install the Lovat service and template in bin/lovat first.")
+        jobs = [TournamentJob(r, calibration, body.get("naming", "standard"),
+                              body.get("compact") is True, lovat) for r in eligible]
         for job in jobs:
             QUEUE.add(job)
+        try:
+            save_pending()
+        except OSError as exc:
+            for job in jobs:
+                job.cancel()
+            raise ValueError("Could not save tournament queue") from exc
         return {"first": jobs[0].id, "count": len(jobs)}
 
 
@@ -636,7 +819,7 @@ class AppHandler(RunHandler):
             return self.send_json({"matches": list_matches(), "calibrations": list_calibrations(),
                                    "videos": list_videos(), "identity_runs": list_identity_runs(),
                                    "maps": list_maps(), "scouts": list_scouts(), "reports": list_reports(),
-                                   "platform": platform.system(), "busy": QUEUE.busy(),
+                                   "platform": platform.system(), "busy": QUEUE.busy(), "paused": list(QUEUE.paused),
                                    "jobs": [QUEUE.jobs[i].view(tail=0) for i in reversed(QUEUE.order)]})
         if path.startswith("/api/scout/"):
             try:
@@ -662,18 +845,19 @@ class AppHandler(RunHandler):
             data = self.body()
             if path in ("/api/event/preview", "/api/event/start"):
                 return self.send_json(tournament(data, path.endswith("/start")))
-            if path == "/api/event/cancel":
-                with QUEUE.cv:
-                    for job in QUEUE.jobs.values():
-                        if job.status == "queued" and job.meta.get("event") and job.meta["event"] == data.get("event"):
-                            job.cancel()
+            if path in ("/api/event/pause", "/api/event/resume", "/api/event/restart", "/api/event/cancel"):
+                control_event(path.split("/")[-1], data.get("event"))
                 return self.send_json({"ok": True})
             if path == "/api/jobs":
                 return self.send_json(QUEUE.add(plan_job(data)).view())
             if path.startswith("/api/jobs/") and path.endswith("/cancel"):
                 job = QUEUE.jobs.get(path.split("/")[3])
                 if job:
-                    job.cancel()
+                    with QUEUE.cv:
+                        job.cancel()
+                        if isinstance(job, TournamentJob):
+                            save_pending()
+                        QUEUE.cv.notify_all()
                 return self.send_json({"ok": True})
             if path == "/api/scout":
                 with QUEUE.cv:
@@ -704,6 +888,7 @@ class AppHandler(RunHandler):
 
 def serve(port=0):
     """Start the server on 127.0.0.1 (port 0 = any free port). Returns (server, url)."""
+    restore_pending()
     server = ThreadingHTTPServer(("127.0.0.1", port), partial(AppHandler, directory=str(UI)))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server, f"http://127.0.0.1:{server.server_address[1]}/"

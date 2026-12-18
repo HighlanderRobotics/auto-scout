@@ -782,18 +782,76 @@ fewer than two matches on either side stops that job for review. Missing reads
 fall back to TBA. Camera changes need manual review. One failed match does not
 stop the rest. Cancel waiting matches under Jobs to let the current match finish.
 
-Queue state lives in memory. After quitting, preview again to rebuild the queue.
-Completed reports are skipped by match name or canonical YouTube URL, including
-renamed runs. An interrupted run stays in place and a new attempt starts from
-video preparation under a fresh `_retryN` name. No automatic deletion occurs.
-The storage estimate uses 0.75 GiB per match from a Glendale QM8 run. Video
-length and output sizes vary. Each job checks for 2 GiB free before preparation.
-This check cannot guarantee enough room to finish a download.
+### Compact storage and restart
 
-A dry run with the 74-match 2026 Glendale export recognized six existing reports,
-including a renamed QM12, planned 68 jobs and excluded all 68 from a second
-submission. This exercised scheduling with the worker disabled. It did not
-download the event or measure full-event tracking accuracy.
+Tournament jobs default to compact storage in the desktop form. This keeps the
+interactive full-match map, positions, scouting report, calibration, evidence,
+predictions and timelines. It skips exported videos and GIFs. After verifying
+the source URL, roster, report, map and any requested Lovat output, the job
+deletes its downloaded video, generated frame and bumper JPEGs, training weights
+and embedding cache. Only a newly reserved tournament attempt qualifies.
+Existing runs, failed attempts and single-match jobs are left intact.
+To render a labeled video later, retrieve the original footage again.
+
+Jobs → Pause after step waits for the current pipeline step. Resume continues
+the queue. A local checkpoint in `runs/tournament-queue.json` records inputs.
+Reopening the app restores unfinished matches paused. Interrupted or failed
+matches start from preparation in fresh folders. Retry failed requeues those
+jobs during a session. Cancel waiting matches removes waiting jobs. A failure
+never triggers cleanup. Below 2 GiB free the next job fails before download and
+pauses its event. Free space and retry. Large videos or repeated failures can
+still exhaust storage.
+
+A dry run restored 68 Glendale jobs paused. A disposable QM11 replay using saved
+detections retained 11.23 MiB after cleanup, including both prediction folders,
+the full-match map and OCR data. At that size 68 matches would retain about
+0.75 GiB. The UI budgets roughly 20 MiB per match plus temporary working space.
+Actual disk use varies by footage. This was not a full event run.
+
+### Lovat fuel OCR and score comparisons
+
+Enable Lovat fuel OCR in single-match or tournament setup. This optional
+integration needs a local Lovat worker checkout with the Rust service (tested
+at 311cd406), Rust, pkg-config, FFmpeg development libraries, ffmpeg, ffprobe
+and Tesseract with English data. From the worker directory run
+`cargo build --release --locked --manifest-path ocr-service/Cargo.toml`.
+Copy the compiled `ocr-service/target/release/lovat-ocr-service` and
+`config/scoreboard-2026-casnf.json` into Auto Scout's `bin/lovat/`.
+They are local dependencies and are excluded from this repository.
+
+The app starts a temporary loopback service with a random credential, streams
+the same match video and closes the service. Inputs over 96 MiB get a temporary
+720p copy. The reader checks the overlay title and six team numbers. A
+mismatched layout or missing channels fails that job and preserves the input.
+The output is raw alliance counter data in `lovat.json`. It does not perform
+Lovat's downstream fusion, upload to Lovat or estimate individual robot fuel.
+
+The report distinguishes the last paired overlay score (legacy JSON key
+`score.*_final`) from the last fuel counter sample. Tournament exports also
+supply TBA final points and `hubScore.totalCount` when present. Blank fields
+remain unknown. TBA values only enter reporting. Scores can update after the
+video clock stops. Across QM7–12 at Glendale, total OCR had 6.25 points mean
+absolute error and fuel OCR had 5.42 fuel mean absolute error (12 alliances).
+QM11 ran the native reader locally. Existing Lovat exports supplied the other
+five matches. QM11 had 160 red and 151 blue counter samples. Red ended at
+210 versus 215 officially, blue at 182 versus 182.
+
+### Possible defense
+
+At 5 Hz the report requires at least three samples in a second with the robot
+on the opposing half and within 60 inches of an opponent. Exactly one opponent
+must meet this threshold and persist for two or more consecutive seconds.
+Intervals are half-open seconds from auto start. Reports retain target,
+duration, visible seconds and simultaneous visibility of all rivals. Traffic,
+inferred positions and identity errors can create false positives. The rule
+misses midfield defense and occlusions. It cannot estimate points prevented.
+
+On Glendale QM7–12, 35 of 36 robot appearances had a strict defense-role
+majority from at least two scouting sources. A five-second threshold matched
+five of eight positive and 27 of 27 negative votes. Against majority timer
+labels (including camping and excluding ties), only 40 of 156 positive seconds
+were detected, with 30 additional positives. This is a small exploratory
+comparison against fallible scout reports. Treat the intervals as review cues.
 
 ## Continuous integration
 
