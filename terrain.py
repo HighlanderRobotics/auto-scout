@@ -203,17 +203,23 @@ def reliable_anchors(points):
 
 
 def upgrade(data):
-    if data.get("identity_mode")!="team" or data.get("terrain_version")==2:
+    if data.get("identity_mode")!="team" or data.get("terrain_version")==3:
         return data
     rejected = 0
+    from path_completion import complete
+    cleaned = []
     for track in data["tracks"]:
         anchors, removed = reliable_anchors(track["points"])
         rejected += removed
-        track["points"]=reconstruct(anchors,data["fps"])
-    data["terrain_version"]=2
+        cleaned.append(anchors)
+    paths = complete(cleaned, data.get("frames"), data["fps"])
+    for track, points in zip(data["tracks"], paths):
+        track["points"] = points
+    data["summary"]["anonymous_estimates"] = sum(p.get("method")=="anonymous" for pts in paths for p in pts)
+    data["terrain_version"]=3
     data["summary"]["rejected_recoveries"] = rejected
     data["summary"]["recovered_boxes"] = sum(bool(p.get("bridged")) for t in data["tracks"] for p in t["points"])
     data["max_gap_s"]=1.5/data["fps"]
-    data["identity_note"]="Names from consistent_ids.py. Hollow points and dashed lines show estimated motion between sightings up to five seconds apart."
+    data["identity_note"]="Names from consistent_ids.py. Hollow points and dashed lines show estimated motion between sightings. Anonymous box estimates can bridge longer gaps."
     data["summary"]["estimated_path_points"]=sum(bool(p.get("estimated")) for t in data["tracks"] for p in t["points"])
     return data

@@ -112,8 +112,8 @@ if(data.team_video){
   const raw=data.tracks.map(t=>({...t,points:t.points.filter(p=>!p.estimated)}));
   const primary=raw.map(t=>({...t,points:t.points.filter(p=>!p.bridged)}));
   displayTracks=()=>mode.value==='on'?data.tracks:mode.value==='primary'?primary:raw;
-  document.getElementById('stats').textContent+=` ${data.summary.recovered_boxes||0} recovered boxes · ${data.summary.rejected_recoveries||0} unsupported recoveries removed.`;
-  box.querySelector('small').textContent='Dashed lines and hollow markers estimate motion around hubs and towers. Tracker only hides recovered boxes and estimates. Gaps over 5 s or without a feasible route stay empty.';
+  document.getElementById('stats').textContent+=` ${data.summary.recovered_boxes||0} recovered boxes · ${data.summary.anonymous_estimates||0} anonymous box estimates · ${data.summary.rejected_recoveries||0} unsupported recoveries removed.`;
+  box.querySelector('small').textContent='Dashed lines and hollow markers estimate motion around hubs and towers. Tracker only hides recovered boxes and estimates. Estimates span up to 5 s between boxes, or 10 s between named sightings with supporting anonymous boxes.';
   mode.onchange=()=>draw();
   draw();return;
  }
