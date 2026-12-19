@@ -2262,6 +2262,7 @@ Everything in a Lovat report is built from three inputs:
 
 | Run | Model | Changes | Correct names | Boxes in the right place | Cost per frame | Cost per match (840 frames) |
 |---|---|---|---|---|---|---|
+| [Glendale selective](#selective-recovery) | 48 crops + CrabBots appearance v2 | Seven full maps | 33,559 input box labels unchanged | 81.82% including estimates vs 80.38% | $0 API | 9.09 s median warm CPU extraction |
 | [Glendale map v3](#offline-path-smoothing) | Banded motion smoother and constrained paths | Cached 5 Hz maps | 311,901 input box labels unchanged | 81.49% including estimates, 70.89% with named boxes only | $0 API | $0 API, median added 52 ms |
 | answer key | Opus 5.5, effort medium | two images | 100% | 100% | $0.021 | about $18 |
 | consistent ids v1 (local_robot_v1) | Local tracklets + per-match appearance + global solver | `consistent_ids.py`; bumper OCR/color; no Claude needed | Clip: 595 correct, 0 wrong, 30 unknown, 94 no box; same 100 frames 82% vs previous best 65%; full-match hold-out 360/10/22 | Detector unchanged | $0 API | $0 API; 93% of full-match boxes named, all six teams |
@@ -2524,3 +2525,38 @@ On regular frame grids, path_completion.py solves a banded least-squares problem
 Run `.venv/bin/python evaluate_completion.py "/path/to/runs" new.csv` with a fresh output name. [Per-match replay](results/glendale_completion_v3.csv) covers 67 Glendale qualifications with 815 frames each, counting all six roster slots including one absent track in QM48. Of 327,630 team samples, 232,255 had named box support including accepted bridges. Covered samples rose from 266,435 to 266,986. The 935 anonymous estimates include replacements for previously interpolated positions. Sixteen matches gained coverage and none lost it. compare_runs.compare_local verified unchanged raw inputs. Median reconstruction took 24.72 ms before and 78.61 ms after, with a median paired increase of 51.7 ms and 95th percentile of 93.2 ms. This excludes loading, imports, rendering and all upstream steps.
 
 Masking seconds [9,11) every 20 seconds across all teams removed 21,334 named non-bridge samples. Among 18,858 positions available from both versions, mean error fell from 13.98 to 13.41 inches and agreement within one meter rose from 92.70% to 93.59%. Restoring the hidden boxes with synthetic anonymous track IDs gave 14,104 matching assignments out of 14,146 attempts. This test assumes consistent short tracklets. The source tracker is a proxy reference and can be wrong. Neither that agreement nor the coverage gain measures true identity accuracy in natural occlusions.
+
+### Selective recovery
+
+Choose **Fast + targeted search and robot gallery** when scouting a match or tournament. The option adds a map pass before frame cleanup. For an existing set of predictions with the original full frames, add `--selective 2026cagle_qm69 --tile-budget 48 --appearance-weights runs/crabbots/appearance-v2/best.pt` to identity_paths.py with the original match start and a fresh output folder. The key selects the event and qualification number. Other keys use only their own match. Set the budget to zero to disable tile searches. A model still loads for the gallery.
+
+The 960-pixel full-field detector stays unchanged. Up to 48 native 320 × 320 windows target consecutive samples near the edges of long gaps. The pass rejects clipped boxes, duplicates and candidates too far from the expected position. Motion, team appearance and available bumper color constrain acceptance. The gallery samples at most 16 high-confidence detections per team and five crops per unknown track. Only named tracker boxes enter future galleries. Files under runs/appearance_gallery are separated by event and encoder. Earlier qualifications contribute the latest available gallery per team.
+
+The optional [CrabBots appearance-v2 checkpoint](https://huggingface.co/CrabbotsAI/CrabbotsScout/tree/340fade9975522ab60ca78cf984bc0b077bf72a3/appearance-v2) is AGPL-3.0. Place the downloaded best.pt at runs/crabbots/appearance-v2/best.pt. The tested SHA-256 is `8dd7c76dd2df037bd5087bd40dd41560ec2309ec64ca9dfe543cf39512221cc5`. Weights stay outside git. The loader reads a tensor state dictionary with weights_only enabled. Input is a 128-pixel square with 6% crop padding. We pool mean and max trunk features once, omitting mirror inference and per-match fitting. Without that file the app uses ImageNet ResNet18 and a separate gallery.
+
+For a team with sparse original sightings and no current gallery, prior-only assignments require repeated agreeing bumper colors, both partners visible at the same time on multiple samples, and high previous appearance similarity. A repeated opposing roster read blocks that track. Conflicts on multiple tracks suppress all prior-only assignments for that team. Missing OCR files disable the fallback. These checks were added after the initial QM61 pass picked up several 6036 reads on proposed Team 4 tracks. All new points remain estimates. They cannot rename the original detector output or alter scout report scoring.
+
+Reproduce from an archive with the original Glendale qualification frame folders and matching retry2 prediction folders. Run from the repository in the vision environment.
+
+```sh
+.venv/bin/python evaluate_selective.py "/path/to/Auto Scout" runs/selective_new --appearance-weights runs/crabbots/appearance-v2/best.pt --budget 48
+```
+
+The evaluator checks the original start and frame rate. It scores all six team slots at each 5 Hz sample, excludes extra terrain vertices, and calls compare_runs.compare_local to verify original labels and boxes. The gallery, tiles_only and no_history columns disable high-resolution search, unknown track recovery and previous-match examples respectively during assignment. All use appearance verification. Only the combined path was timed. Read, detect and encode are seconds after model warmup. Solver time, imports, model initialization, original tracking and rendering are excluded. The first half of selected named crops supplies a separate check against two later crop groups per qualifying team. This is a consistency check against existing labels. It does not validate real hidden identities, and the external encoder's training overlap with Glendale is unknown.
+
+The seven available full matches with preserved 1080p frames were QM38, 42, 50, 52, 57, 61 and 69. These are development replays, with thresholds and budgets adjusted using the same sample.
+
+| Map mode | Covered samples of 34,230 | Coverage |
+|---|---:|---:|
+| Original tracker and accepted bridges | 23,575 | 68.87% |
+| Previous terrain and smoother estimates included | 27,513 | 80.38% |
+| 48 tiles with appearance verification | 27,704 | 80.93% |
+| Gallery on previously unnamed tracks | 27,842 | 81.34% |
+| 48 tiles and gallery without previous qualifications | 27,731 | 81.01% |
+| [48 tiles and event gallery](results/glendale_selective_48.csv) | 28,007 | 81.82% |
+| [96 tiles and event gallery](results/glendale_selective_96.csv) | 28,012 | 81.83% |
+| [96 tiles and generic ResNet18](results/glendale_generic_96.csv) | 27,612 | 80.67% |
+
+The 48-tile run used 336 windows, produced 139 candidate boxes and retained 55 tile and 255 gallery estimates. Gains also include terrain interpolation. Some estimates replace earlier estimates. The warm CPU extraction median was 9.09 seconds (7.02–18.79), compared with 12.95 seconds at 96 tiles. The 96-tile comparison used cached feature vectors and applied color checks from the same original frames separately. Generic and CrabBots 96-tile frame reading used different concurrency. Avoid comparing their timing directly. In the 48-tile run 60 of 80 held-back appearance groups were accepted, all agreeing with the tracker. The other 20 abstained. This test excludes the prior-only fallback.
+
+Of the 494 net additional samples, 334 came from QM69, including 277 for Team 4. This identity has no surviving named box anchor and is especially uncertain. Removing QM69 gives 81.77% before and 82.31% after. Inspect prior-only tracks before relying on them for robot scoring or defense. No ground-truth increase in identity accuracy is claimed.

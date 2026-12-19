@@ -299,9 +299,9 @@ def naming_flags(body):
         return []
     if mode == "quick":
         return ["--metric-steps", "800"]
-    if mode == "frozen":
+    if mode in ("frozen", "selective"):
         return ["--appearance", "frozen"]
-    raise ValueError("Choose standard, quick or frozen robot naming.")
+    raise ValueError("Choose standard, quick, frozen or selective robot naming.")
 
 
 def plan_job(body):
@@ -555,6 +555,12 @@ def plan_scout(name, body):
                 match_key = found["key"]
                 (d / "official.json").write_text(json.dumps(found["official"]))
                 break
+    if body.get("naming")=="selective":
+        cmd = next(cmd for _,cmd in steps if "identity_paths.py" in cmd)
+        cmd.extend(["--selective",match_key])
+        weights = RUNS / "crabbots" / "appearance-v2" / "best.pt"
+        if weights.is_file():
+            cmd.extend(["--appearance-weights",rel(weights)])
     steps.insert(0, ("Read fuel and total points with Lovat OCR",
                      [py, "-u", "lovat_ocr.py", rel(d), match_key, video_id, *blue, *red]))
     return Job(name, steps, {"kind": "scout", "scout": name, "match": m, "video": meta["video"], "start": meta["auto_start"],
