@@ -2262,6 +2262,7 @@ Everything in a Lovat report is built from three inputs:
 
 | Run | Model | Changes | Correct names | Boxes in the right place | Cost per frame | Cost per match (840 frames) |
 |---|---|---|---|---|---|---|
+| [Glendale detectors](#glendale-detector-comparison) | Current + selective CrabBots vH2 | 285 sampled frames, no interpolation | Team identities not evaluated | 99 of 104 visible centers matched, 90.06% candidate slots | $0 API | median projected 344 s total |
 | [Glendale selective](#selective-recovery) | 48 crops + CrabBots appearance v2 | Seven full maps | 33,559 input box labels unchanged | 81.82% including estimates vs 80.38% | $0 API | 9.09 s median warm CPU extraction |
 | [Glendale map v3](#offline-path-smoothing) | Banded motion smoother and constrained paths | Cached 5 Hz maps | 311,901 input box labels unchanged | 81.49% including estimates, 70.89% with named boxes only | $0 API | $0 API, median added 52 ms |
 | answer key | Opus 5.5, effort medium | two images | 100% | 100% | $0.021 | about $18 |
@@ -2560,3 +2561,36 @@ The seven available full matches with preserved 1080p frames were QM38, 42, 50, 
 The 48-tile run used 336 windows, produced 139 candidate boxes and retained 55 tile and 255 gallery estimates. Gains also include terrain interpolation. Some estimates replace earlier estimates. The warm CPU extraction median was 9.09 seconds (7.02–18.79), compared with 12.95 seconds at 96 tiles. The 96-tile comparison used cached feature vectors and applied color checks from the same original frames separately. Generic and CrabBots 96-tile frame reading used different concurrency. Avoid comparing their timing directly. In the 48-tile run 60 of 80 held-back appearance groups were accepted, all agreeing with the tracker. The other 20 abstained. This test excludes the prior-only fallback.
 
 Of the 494 net additional samples, 334 came from QM69, including 277 for Team 4. This identity has no surviving named box anchor and is especially uncertain. Removing QM69 gives 81.77% before and 82.31% after. Inspect prior-only tracks before relying on them for robot scoring or defense. No ground-truth increase in identity accuracy is claimed.
+
+### Glendale detector comparison
+
+The [CrabBots model card](https://huggingface.co/CrabbotsAI/CrabbotsScout/tree/340fade9975522ab60ca78cf984bc0b077bf72a3) describes YOLO11s vA0 and YOLO11m vH2. Download detector-vA0/best.pt and detector-vH2/best.pt as vA0.pt and vH2.pt in a local weights directory. The benchmark verifies the two AGPL-3.0 checkpoints against that revision. They are not distributed in git.
+
+Run in a vision environment with the original Glendale archive. Use fresh output directories. No hosted inference or paid labels are needed.
+
+```sh
+.venv/bin/python benchmark_crabbots.py "$ARCHIVE" "$WEIGHTS" runs/crab_new
+.venv/bin/python score_crabbots.py "$ARCHIVE" runs/crab_new
+.venv/bin/python detector_deadlines.py "$ARCHIVE" runs/crab_new/summary.csv runs/crab_new/windows.csv
+.venv/bin/python replay_crabbots.py "$ARCHIVE" "$WEIGHTS" runs/crab_new_qm50 --qm 50
+```
+
+**Detector measurement.** The 285 sampled frames are spaced four seconds apart with a staggered phase across the seven surviving Glendale frame folders. All methods used the same calibrated field crop, Metal GPU, batches of four and field validity filters. The original model is temporal_multicamera_v1 at 960. CrabBots detectors ran at 1280, with a 960 ablation for vA0. Separate bumper boxes are excluded. Three empty vH2 results after a QM69 NMS timeout were rerun individually and their measured retry inference added. The scripts now retry empty frames automatically.
+
+[Per-match results](results/glendale_crabbots_detectors.csv) use 0.30 confidence unless marked low (0.10, also the app's intake threshold before tracking). Slots are distinct projected candidate boxes capped at six, and at three per side for classifiers that supply alliance color. This proxy can overcount people or duplicate robots. The fusion variant uses confidence-weighted coordinates without test-time augmentation. The rescue variants retain local boxes and run an extra detector only for incomplete frames. They reject overlapping or nearby duplicates. No interpolation, gallery or terrain estimates enter the counts. Raw candidate coverage does not measure named tracks.
+
+**Cross-checks.** compare_runs.iou suppresses duplicates, and one-to-one IoU ≥0.5 matching checks against archived named tracker boxes. That reference favors the incumbent and misses difficult robots. A separate visual spot check marked [104 apparent robot centers](results/glendale_visible_centers.json) in three frames per match at sample indices 3, 18 and 35 before comparing predicted centers. The coordinates use a half-scale view of original rows 280–719. Matching uses a 22-pixel radius and one-to-one assignment. These rough annotations are uncertain for cut-off or overlapping robots. They do not independently verify identities or precision. The external training set may include these matches.
+
+**Timing.** [Deadline estimates](results/glendale_detector_deadlines.csv) combine seven-stage times from 67 completed app logs with the average sampled detector-time difference scaled to 825 frames. For selective search, each match's supplemental inference cost is scaled by its fraction of incomplete local frames. These projections assume all other stages cost the same. Video availability, queue delays and altered downstream OCR work can consume additional time. Seven runs reused existing video. The interval between TBA actual starts approximates end-to-end spacing for equal match lengths. Exclude the last qualification and three gaps longer than 15 minutes, leaving 63 ordinary intervals. Nothing here changes production tracking.
+
+| Method | Projected candidate slots | Visual centers matched | Median projected job | Within interval |
+|---|---:|---:|---:|---:|
+| Current at 0.30 | 80.64% | 91/104 | 169 s logged | 63/63 |
+| vA0 | 79.01% | 93/104 | 230 s | 63/63 |
+| vH2 | 86.43% | 100/104 | 431 s | 57/63 |
+| vA0 + vH2 | 86.78% | 100/104 | 516 s | 45/63 |
+| Current with selective vH2 | 90.06% | 99/104 | 344 s | 63/63 |
+
+At 0.10 the local model filled 94.44% of slots but proposed 121 capped boxes on the spot check with only 93 matched to the 104 centers. The selective method proposed 111 with 99 matches. Unmatched proposals are not confirmed false positives. The 90% target for correct direct sightings across all six slots remains unproven.
+
+**Full QM50 replay.** [Measured supplemental run](results/glendale_qm50_detector.log) used 539 of 825 prepared frames, including the post-match tail. It loaded vH2, read candidate frames and ran the detector in 140.12 seconds on the Mac GPU. On the 815 match frames at 5 Hz, the saved local candidates at 0.30 filled 3,993 of 4,890 slots. The extra vH2 detections at the same threshold raised that to 4,444. The old job took 199 seconds with a cached video, so adding this pass gives about 339 seconds against the 473-second actual start interval to QM51. The remaining 134 seconds would have to absorb video delay and any extra downstream work. Only the added detector pass ran anew. Neither the 90.88% count nor the time estimate verifies a live named-track result.
