@@ -201,7 +201,7 @@ recoveries supported by motion between two sightings. **Terrain estimates**
 also fills feasible gaps. Opening an old replay screens unsupported recoveries
 in memory. Rerunning the pipeline is required to recompute team identities. Dashed lines and hollow markers show feasible movement through
 trenches, across bumps and around hubs and towers between sightings at most
-five seconds apart. The app rebuilds saved team maps on demand. Previously
+five seconds apart. [Offline path smoothing](DETAILS.md#offline-path-smoothing) uses earlier and later motion and can join gaps up to ten seconds when repeated unnamed detections support the path. Those points remain estimates. The app rebuilds saved team maps on demand. Previously
 exported files stay unchanged. See [tracking tests](DETAILS.md#tracking-recovery) and [terrain validation](DETAILS.md#terrain-reconstruction).
 
 Details, commands for a new match, and all scores: [DETAILS.md](DETAILS.md#consistent-team-identity-2026-12-12).
