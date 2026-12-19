@@ -122,6 +122,14 @@ class TournamentTests(unittest.TestCase):
         self.assertEqual(job.meta["event"], "2026cagle")
         self.assertEqual(B.read_json(B.match_dir(job.name) / "match_config.json")["blue"], list("123"))
 
+    def test_targeted_search_only_runs_on_map(self):
+        self.body["naming"] = "selective"
+        job, steps = self.prepare([])
+        commands = [s["cmd"] for s in steps]
+        self.assertIn("frozen", commands[1])
+        self.assertEqual([c[c.index("--selective")+1] for c in commands if "--selective" in c],
+                         [job.meta["match_key"]])
+
     def test_pause_restore_and_cancel_pending(self):
         B.tournament(dict(self.body, compact=True), True)
         B.control_event("pause", "2026cagle")

@@ -113,6 +113,8 @@ if(data.team_video){
   const primary=raw.map(t=>({...t,points:t.points.filter(p=>!p.bridged)}));
   displayTracks=()=>mode.value==='on'?data.tracks:mode.value==='primary'?primary:raw;
   document.getElementById('stats').textContent+=` ${data.summary.recovered_boxes||0} recovered boxes · ${data.summary.anonymous_estimates||0} anonymous box estimates · ${data.summary.rejected_recoveries||0} unsupported recoveries removed.`;
+  const extra=data.summary.selective;
+  if(extra)document.getElementById('stats').textContent+=` Targeted search: ${extra.high_res||0} crop estimates and ${extra.appearance||0} gallery estimates (${extra.model||'offline'}).`;
   box.querySelector('small').textContent='Dashed lines and hollow markers estimate motion around hubs and towers. Tracker only hides recovered boxes and estimates. Estimates span up to 5 s between boxes, or 10 s between named sightings with supporting anonymous boxes.';
   mode.onchange=()=>draw();
   draw();return;

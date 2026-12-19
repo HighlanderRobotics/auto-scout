@@ -103,6 +103,9 @@ def main():
                    help="inches from the near bumper edge (box bottom) to the robot center, away from the camera")
     p.add_argument("--compact", action="store_true", help="Interactive map and coordinates only")
     p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--selective", metavar="MATCH_KEY", help="Search cropped frames for missing robots")
+    p.add_argument("--tile-budget", type=int, default=48)
+    p.add_argument("--appearance-weights", type=Path, help="Optional CrabBots appearance-v2 state dict")
     a = p.parse_args()
     if a.out.exists():
         p.error("Choose a new output folder")
@@ -110,6 +113,11 @@ def main():
     name = a.predictions_name or ("predictions_bridged" if (a.run / "predictions_bridged").is_dir() else "predictions")
     print(f"using {a.run / name}", flush=True)
     data = build(cfg, a.run / name, a.calibration, a.start, a.duration, a.video, a.center_offset_in)
+    if a.selective:
+        if abs(a.start-cfg['t0'])>.001 or a.center_offset_in!=15:
+            p.error("Selective search needs the original match start and 15-inch center offset")
+        from selective_recovery import enhance
+        enhance(data,cfg,a.selective,a.tile_budget,a.appearance_weights,run=a.run)
     a.out.mkdir(parents=True)
     if a.compact:
         data["compact"] = True
