@@ -337,7 +337,7 @@ def recover(data,boxes,allow_elimination=True):
     return data
 
 
-def apply(data, tracks, evidence=(), second=None, *, boxes=None):
+def apply(data, tracks, evidence=(), second=None, *, boxes=None, lanes=None, lane_history=None):
     """Recover the map, keeping all raw names and frame detections separate."""
     from edge_motion import edges
     if data.get('summary',{}).get('coverage_pass'):
@@ -347,6 +347,10 @@ def apply(data, tracks, evidence=(), second=None, *, boxes=None):
     previous = samples(data)
     recover(data,boxes)
     edges(data)
+    if lanes:
+        import lane_camera
+        lane_camera.recover(data,lanes,lane_history)
+        data['identity_note'] += ' Lower-camera bumper locations and their identities are estimates.'
     results = samples(data)
     counts = Counter(p.get('method','named') for pts in results.values() for p in pts.values())
     data['summary']['estimated_path_points'] = sum(
@@ -362,18 +366,32 @@ def apply(data, tracks, evidence=(), second=None, *, boxes=None):
     return data
 
 
-def apply_from_run(data,cfg,run,weights=None):
+def apply_from_run(data,cfg,run,weights=None,match=None):
     import json
     from time import perf_counter
     start = perf_counter()
     tracks = json.loads((run/'tracklets.json').read_text())['frames']
     evidence = json.loads((run/'evidence.json').read_text())
     second = None
+    lanes = []
+    count = len(data['frames'])
+    if weights and data['fps']==5 and count>=300 and cfg['crop'][3]==720:
+        lanes = [None]*count
     if weights:
         from dense_detector import detect_all
-        second = detect_all(data,cfg,run,weights)
+        import lane_camera
+        def capture(k,frame):
+            lane_camera.capture(lanes,k,frame)
+        second = detect_all(data,cfg,run,weights,on_frame=capture if lanes else None)
+        if lanes:
+            lanes = lane_camera.extract(cfg['frames'],count,lanes)
+    history = None
+    if lanes and match:
+        from pathlib import Path
+        image = cv2.imread(str(Path(cfg['frames'])/'f_0100.jpg'))
+        history = image,Path('runs/lane_history'),match
     loaded = perf_counter()
-    result = apply(data,tracks,evidence,second)
+    result = apply(data,tracks,evidence,second,lanes=lanes,lane_history=history)
     result['summary']['coverage_pass'].update(
         loading_and_detector_s=round(loaded-start,3),
         recovery_s=round(perf_counter()-loaded,3))

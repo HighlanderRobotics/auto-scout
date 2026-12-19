@@ -9,7 +9,7 @@ import cv2
 from benchmark_crabbots import crab_model
 
 
-def cache(model,folder,out,crop,indices,device):
+def cache(model,folder,out,crop,indices,device,on_frame=None):
     a,b,c,d = crop
     out.mkdir(parents=True,exist_ok=True)
     start = perf_counter()
@@ -26,7 +26,12 @@ def cache(model,folder,out,crop,indices,device):
         rows = {}
         for i in range(0,len(chunk),4):
             keys = chunk[i:i+4]
-            images = [cv2.imread(str(folder/f'f_{k:04d}.jpg'))[b:d,a:c].copy() for k in keys]
+            images = []
+            for k in keys:
+                frame = cv2.imread(str(folder/f'f_{k:04d}.jpg'))
+                if on_frame:
+                    on_frame(k,frame)
+                images.append(frame[b:d,a:c].copy())
             for k,im,boxes in zip(keys,images,infer(images),strict=True):
                 rows[k] = boxes or infer([im])[0]
         tmp = path.with_suffix('.tmp')
@@ -52,7 +57,7 @@ if __name__=='__main__':
         cache(model,folder/'frames',args.out/str(q),cfg['crop'],list(range(815)),args.device)
 
 
-def detect_all(data,cfg,run,weights):
+def detect_all(data,cfg,run,weights,on_frame=None):
     """Use a separate cache per tracker run. Only resume compatible frame sets."""
     import torch
     device = 'cuda' if torch.cuda.is_available() else 'mps' if torch.backends.mps.is_available() else 'cpu'
@@ -66,7 +71,7 @@ def detect_all(data,cfg,run,weights):
     if manifest.exists() and json.loads(manifest.read_text())!=meta:
         raise ValueError('Detector cache belongs to a different video interval. Use a new run.')
     manifest.write_text(json.dumps(meta))
-    cache(model,Path(cfg['frames']),output,cfg['crop'],indices,device)
+    cache(model,Path(cfg['frames']),output,cfg['crop'],indices,device,on_frame)
     boxes = {}
     for f in output.glob('[0-9]*.json'):
         boxes.update({int(k):v for k,v in json.loads(f.read_text()).items()})

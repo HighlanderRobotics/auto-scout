@@ -125,7 +125,7 @@ def main():
         if abs(a.start-cfg['t0'])>.001 or a.center_offset_in!=15:
             p.error("Coverage recovery needs the original start and 15-inch center offset")
         from coverage_recovery import apply_from_run
-        apply_from_run(data,cfg,a.run,a.vh2_weights)
+        apply_from_run(data,cfg,a.run,a.vh2_weights,a.selective)
     a.out.mkdir(parents=True)
     if a.compact:
         data["compact"] = True

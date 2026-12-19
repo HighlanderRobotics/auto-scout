@@ -121,6 +121,14 @@ if(data.team_video){
     }
     document.getElementById('stats').textContent+=` Map with estimates: ${pct(recovery.before)} → ${pct(recovery.after)}. ${recovery.auxiliary_frames?'vH2 + local':'Local boxes'}.`;
   }
+  for(const camera of data.summary.lane_cameras||[]){
+    if(camera.transferred && camera.segments.length){
+      document.getElementById('stats').textContent+=` Earlier camera fit · ${camera.transfer_near}/${camera.transfer_tested} local checks within one meter. Verify identities.`;
+    }
+    for(const s of camera.segments){
+      document.getElementById('stats').textContent+=` Lower camera · ${s.team} gained ${s.samples} positions including ${s.supported} bumper estimates.`;
+    }
+  }
   for(const c of data.summary.identity_corrections||[]){
     document.getElementById('stats').textContent+=` Estimated reassignment: ${c.original} → ${c.target} on ${c.reassigned} samples. Tracker only shows original names.`;
   }
@@ -227,7 +235,7 @@ if(data.team_video){
  section.append(key);
  const grid=new Map(data.frames.map((f,i)=>[f.t,i]));
  const byTeam=new Map(data.tracks.map(t=>[String(t.team),t]));
- const identity=new Set(['anonymous','appearance','detector_track','high_res','appearance_reassignment','ocr_reassignment']);
+ const identity=new Set(['lane_camera','anonymous','appearance','detector_track','high_res','appearance_reassignment','ocr_reassignment']);
  const bars=[];
  for(const team of data.roster){
   const row=document.createElement('div'),track=byTeam.get(String(team)),n=data.frames.length;

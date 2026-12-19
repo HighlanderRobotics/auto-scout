@@ -2262,6 +2262,7 @@ Everything in a Lovat report is built from three inputs:
 
 | Run | Model | Changes | Correct names | Boxes in the right place | Cost per frame | Cost per match (840 frames) |
 |---|---|---|---|---|---|---|
+| [Lower-camera recovery](#lower-camera-recovery) | Extended coverage + far-side bumper estimates | Seven full replays | 33,559 source boxes and all prior positions unchanged | 93.83% map coverage, 95.33% teleop | $0 API | 12–15 s per match for separate frame reads |
 | [Extended coverage](#extended-coverage) | Local detector + CrabBots vH2 + gallery | 5,705 frames from seven Glendale qualifications | 33,559 original boxes preserved | 87.54% candidate slots and 92.03% map including estimates | $0 API | median 225.7 s added detector time |
 | [Glendale detectors](#glendale-detector-comparison) | Current + selective CrabBots vH2 | 285 sampled frames, no interpolation | Team identities not evaluated | 99 of 104 visible centers matched, 90.06% candidate slots | $0 API | median projected 344 s total |
 | [Glendale selective](#selective-recovery) | 48 crops + CrabBots appearance v2 | Seven full maps | 33,559 input box labels unchanged | 81.82% including estimates vs 80.38% | $0 API | 9.09 s median warm CPU extraction |
@@ -2658,4 +2659,34 @@ python evaluate_lower_views.py "$ROOT" runs/lower runs/selected runs/lower_dense
 python evaluate_dense.py "$ROOT/runs" runs/dense runs/selected runs/selected/gallery runs/unfiltered --unfiltered
 python evaluate_gap_detector.py "$ROOT" "$DETECTORS/vA0.pt" runs/dense runs/selected runs/selected/gallery runs/unfiltered runs/gaps --unfiltered
 python evaluate_dense.py "$ROOT/runs" runs/gaps/merged runs/selected runs/selected/gallery runs/filtered_gaps
+```
+
+## Lower-camera recovery
+
+Extended coverage with vH2 checks both lower panels for colored bumper stripes on a 1920×1080 split field broadcast at 5 Hz with a top crop ending at y=720. The additional positions are estimates. The main detector candidate count and Tracker only view exclude them. The earlier lower-panel whole-robot detector remains experimental.
+
+The app shares decoded frames with the dense detector. For an existing detector cache, it separately reads every other image. The algorithm filters persistent graphics, looks for temporal support and estimates each camera's offset from simultaneous main-camera observations. The local linear projection applies only near the far trench. A time-blocked consistency check requires at least 12 unique-candidate samples, 70% within one meter of the main tracker and median error at most 25 inches. These are heuristics for the 2026 layout.
+
+When a fit is missing or unreliable, the app can align static scene features with up to six earlier successful qualification fits for that event and camera. It requires a majority of at least two mutually compatible offset votes. Only direct fits enter runs/lane_history. The cache stores feature descriptors, image coordinates and offsets. No video frames are copied there. Earlier calibration can still be wrong after a camera move. A transferred fit is an estimate without the same local validation as a direct fit.
+
+The gap must have nearby supporting tracker endpoints, a stable, distinct stripe cluster, and evidence that the stripe leaves. Reject excessive speeds, blocked paths, nearby occupied positions and conflicting claims. Positions supported by the stripe cluster use lane_camera. Short interpolated portions use lane_motion. Both remain marked estimated. The timeline and JSON include per-team gains and per-camera evidence.
+
+[Chronological Glendale results](results/glendale_lanes.csv) and [detector and timing details](results/glendale_lane_replay.csv) cover seven full qualification replays. The main detector remained at 87.54% candidate coverage. Estimated map coverage rose from 31,501 to 32,119 of 34,230 samples, including 308 lower-camera estimates and 310 interpolated samples. Autonomous rose from 74.52% to 84.21% and teleop from 94.92% to 95.33%. The full map is 400 samples short of 95%. The new pass left all prior map coordinates and labels intact.
+
+| Match | Teams with added estimates | Positions gained | New map |
+|---|---|---:|---:|
+| QM42 | 8033, 6000 | 100 | 97.75% |
+| QM50 | 22 | 184 | 96.40% |
+| QM57 | 8533 | 128 | 79.30% |
+| QM69 | 7323, 8533 | 206 | 98.10% |
+
+The earlier-camera cache accounted for QM69's gains. QM38, QM52 and QM61 had no changes. A separate local-fit check hid simultaneous 5.2-second intervals in three passes. The algorithm recovered 68 withheld named samples in QM42 and QM57, all within one meter of the old tracker. These are correlated samples from two matches. This check neither validates all new positions nor tests the transferred fits. A separate comparison for QM69 against unambiguous candidate counts found 13 of 15 red samples and 3 of 8 blue samples within a meter. A same-color teammate can appear in the blind spot simultaneously, so review team names carefully.
+
+The separate CPU reads and stripe extraction cost a median of about 13 seconds per replay. Adding this work to the earlier job subtotals produces a median of 458 seconds. Five of six ordinary match intervals fit. These are estimates with cached video. The cost of shared decoding in a fresh live run has not been timed.
+
+To reproduce, first run the main-camera benchmark in the Extended coverage section. Use new output paths and keep the default chronological order.
+
+```sh
+python evaluate_dense.py "$ROOT/runs" runs/dense runs/selected runs/selected/gallery runs/lanes --lane-frames "$ROOT/matches"
+python evaluate_lane_recovery.py runs/maps runs/lanes runs/lane_results.csv --frames "$ROOT/matches"
 ```
