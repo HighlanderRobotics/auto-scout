@@ -1,0 +1,101 @@
+"""Glendale comparison of direct detections and supported positions, kept separate."""
+import argparse
+import csv
+import json
+import numpy as np
+from collections import Counter
+from copy import deepcopy
+from pathlib import Path
+
+from benchmark_crabbots import MATCHES
+from compare_runs import compare_local
+from coverage_recovery import apply, direct, observations, project_boxes, samples, track_votes
+from evaluate_coverage_recovery import read_extra
+from evaluate_selective import snapshot
+from missing_identity import resolve
+from score_crabbots import visible_hits
+from selective_recovery import read_history
+from terrain import upgrade
+
+
+def measure(data, primary, combined, q):
+    manual = json.loads((Path(__file__).parent/'results/glendale_visible_centers.json').read_text())
+    marked = {MATCHES.index(q)*3+i*20:pts for i,pts in zip((3,18,35),manual[str(q)])}
+    counts=Counter()
+    for tag,rows in [('local',primary),('both',combined)]:
+        for k in range(len(rows)):
+            chosen=direct(rows,k)
+            counts[tag+'_boxes']+=len(chosen)
+            counts[tag+'_six']+=int(len(chosen)==6)
+            if k in marked:
+                counts[tag+'_reviewed']+=len(chosen)
+                counts[tag+'_hits']+=visible_hits(marked[k],chosen)
+    counts['visible']=sum(map(len,marked.values()))
+    return counts
+
+
+def replay(root, dense, selected, gallery, out, q, skip_complete=False, unfiltered=False):
+    key=f'2026cagle_qm{q}_retry2'
+    ids=root/f'{key}_ids'
+    tracks=json.loads((ids/'tracklets.json').read_text())['frames']
+    evidence=json.loads((ids/'evidence.json').read_text())
+    base=upgrade(json.loads((root/f'{key}_map/paths.json').read_text()))
+    before=samples(base)
+    data=json.loads((selected/f'{q}.json').read_text())
+    original=snapshot(data)
+    with np.load(gallery/f'qm{q}.npz',allow_pickle=False) as f:
+        current={team:f[team] for team in f.files}
+    history=read_history(gallery,q,data['roster'])
+    changes=resolve(data,track_votes(tracks,evidence,data['roster']),current,history)
+    extra=read_extra(dense/str(q))
+    assert set(extra)==set(range(815))
+    project = project_boxes if unfiltered else observations
+    primary=list(project(data,tracks,None,evidence))
+    if skip_complete:
+        extra={k:v for k,v in extra.items() if len(direct(primary,k))<6}
+    combined=list(project(data,tracks,extra,evidence))
+    counts=measure(data,primary,combined,q)
+    counts["vh2_frames"]=len(extra)
+    local=apply(deepcopy(data),tracks,evidence,boxes=primary)
+    result=apply(data,tracks,evidence,extra,boxes=combined)
+    assert counts["both_boxes"]==result["summary"]["coverage_pass"]["direct_candidates"]
+    counts['before']=sum(map(len,before.values()))
+    counts['local_map']=sum(map(len,samples(local).values()))
+    counts['combined_map']=sum(map(len,samples(result).values()))
+    counts['roster_slots']=len(data['roster'])*len(data['frames'])
+    counts['identity_changes']=sum(change['reassigned'] for change in changes)
+    check=compare_local(original,snapshot(result))
+    assert not sum(n for k,n in check.items() if k!='same')
+    counts['original_boxes']=check['same']
+    for team,pts in samples(result).items():
+        for p in pts.values():
+            if not p.get('estimated'):
+                counts['original_named']+=1
+            elif p['method'] in ('appearance','anonymous','high_res','appearance_reassignment',
+                                 'ocr_reassignment','detector_track'):
+                counts['estimated_identity']+=1
+            else:
+                counts['estimated_motion']+=1
+    assert sum(counts[k] for k in ('original_named','estimated_identity','estimated_motion'))==counts['combined_map']
+    (out/f'{q}.json').write_text(json.dumps(result))
+    return dict(qm=q,**counts)
+
+
+if __name__=='__main__':
+    p=argparse.ArgumentParser(description=__doc__)
+    for name in ('root','dense','selected','gallery','out'):
+        p.add_argument(name,type=Path)
+    p.add_argument("--unfiltered",action="store_true",help="Measure the effect of static clutter screening")
+    p.add_argument("--skip-complete",action="store_true")
+    p.add_argument('--matches',nargs='+',type=int,default=MATCHES)
+    args=p.parse_args()
+    args.out.mkdir(parents=True)
+    with (args.out/'dense.csv').open('x') as f:
+        for i,q in enumerate(args.matches):
+            row=replay(args.root,args.dense,args.selected,args.gallery,args.out,q,args.skip_complete,args.unfiltered)
+            if not i:
+                writer=csv.DictWriter(f,row.keys(),lineterminator='\n')
+                writer.writeheader()
+            writer.writerow(row)
+            f.flush()
+            print(row,flush=True)

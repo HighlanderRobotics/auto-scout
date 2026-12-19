@@ -392,7 +392,7 @@ def read_history(folder, number, teams):
     return previous
 
 
-def enhance(data, cfg, match, budget=48, appearance=None, root=Path('runs'), run=None):
+def enhance(data, cfg, match, budget=48, appearance=None, root=Path('runs'), run=None, correct_missing=False):
     import re
     import torch
     start = perf_counter()
@@ -406,12 +406,22 @@ def enhance(data, cfg, match, budget=48, appearance=None, root=Path('runs'), run
         history = read_history(directory,number,data['roster'])
     features = extract(data,cfg['frames'],model,budget)
     recover(data,features,history,reads=bumper_reads(run,data["roster"]))
+    current = gallery_rows(*features[:2])
+    if correct_missing and history and appearance and run:
+        from missing_identity import resolve
+        from coverage_recovery import track_votes
+        tracks = json.loads((run/'tracklets.json').read_text())['frames']
+        evidence = json.loads((run/'evidence.json').read_text())
+        votes = track_votes(tracks,evidence,data['roster'])
+        for change in resolve(data,votes,current,history):
+            # Quarantine the disputed gallery rather than propagate mislabeled examples.
+            current.pop(change['original'],None)
     if key:
         directory.mkdir(parents=True,exist_ok=True)
         path = directory/f'qm{number}.npz'
         tmp = directory/f'qm{number}.tmp'
         with tmp.open('wb') as out:
-            np.savez(out,**gallery_rows(*features[:2]))
+            np.savez(out,**current)
         tmp.replace(path)
     data['summary']['selective'].update(features[3],prior_teams=len(history),
         model='crab_v2' if appearance else 'resnet18',seconds=perf_counter()-start)

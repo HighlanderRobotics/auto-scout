@@ -109,13 +109,25 @@ if(data.team_video){
   smoothing.parentElement.hidden=true;
   box.insertAdjacentHTML('afterbegin','<label>Hidden paths <select id="terrain"><option value="on">Terrain estimates</option><option value="off">All detected boxes</option><option value="primary">Tracker only</option></select></label>');
   const mode=document.getElementById('terrain');
-  const raw=data.tracks.map(t=>({...t,points:t.points.filter(p=>!p.estimated)}));
+  const raw=data.tracks.map(t=>({...t,points:(t.original_points||t.points).filter(p=>!p.estimated)}));
   const primary=raw.map(t=>({...t,points:t.points.filter(p=>!p.bridged)}));
   displayTracks=()=>mode.value==='on'?data.tracks:mode.value==='primary'?primary:raw;
   document.getElementById('stats').textContent+=` ${data.summary.recovered_boxes||0} recovered boxes · ${data.summary.anonymous_estimates||0} anonymous box estimates · ${data.summary.rejected_recoveries||0} unsupported recoveries removed.`;
+  const recovery=data.summary.coverage_pass;
+  if(recovery){
+    const pct=n=>(100*n/recovery.possible).toFixed(1)+'%';
+    if(recovery.direct_candidates!=null){
+      document.getElementById('stats').textContent+=` Detector candidates filled ${pct(recovery.direct_candidates)} of slots. ${recovery.six_candidates} frames had six candidates. Team identities are unverified.`;
+    }
+    document.getElementById('stats').textContent+=` Map with estimates: ${pct(recovery.before)} → ${pct(recovery.after)}. ${recovery.auxiliary_frames?'vH2 + local':'Local boxes'}.`;
+  }
+  for(const c of data.summary.identity_corrections||[]){
+    document.getElementById('stats').textContent+=` Estimated reassignment: ${c.original} → ${c.target} on ${c.reassigned} samples. Tracker only shows original names.`;
+  }
   const extra=data.summary.selective;
   if(extra)document.getElementById('stats').textContent+=` Targeted search: ${extra.high_res||0} crop estimates and ${extra.appearance||0} gallery estimates (${extra.model||'offline'}).`;
   box.querySelector('small').textContent='Dashed lines and hollow markers estimate motion around hubs and towers. Tracker only hides recovered boxes and estimates. Estimates span up to 5 s between boxes, or 10 s between named sightings with supporting anonymous boxes.';
+  if(recovery)box.querySelector('small').textContent+=' Short predictions stop at 0.4 seconds in motion or 1 second at rest. All added positions are estimates.';
   mode.onchange=()=>draw();
   draw();return;
  }
@@ -197,4 +209,58 @@ if(data.team_video){
  if(location.hash==='#full'){phase.value='full';document.getElementById('trail').value='5'}
  apply();
 })();
-</script></html>
+</script><script>
+(()=>{
+ if(!data.summary.coverage_pass || !data.frames.length)return;
+ const section=document.createElement('section');
+ section.innerHTML='<h2>Full match coverage</h2><p class="muted">Select a time to review it. Percentages include estimated positions.</p>';
+ const colors=['#374357','#2dd4bf','#a78bfa','#fbbf24'];
+ const labels=['No position','Named box','Estimated identity','Estimated motion'];
+ const key=document.createElement('div');
+ key.style.cssText='display:flex;flex-wrap:wrap;gap:12px;margin-bottom:14px;font-size:13px';
+ for(const j of [1,2,3,0]){
+  const entry=document.createElement('span');
+  const swatch=document.createElement('span');
+  swatch.style.cssText='display:inline-block;width:11px;height:11px;margin-right:6px;border-radius:2px;background:'+colors[j];
+  entry.append(swatch,labels[j]);key.append(entry);
+ }
+ section.append(key);
+ const grid=new Map(data.frames.map((f,i)=>[f.t,i]));
+ const byTeam=new Map(data.tracks.map(t=>[String(t.team),t]));
+ const identity=new Set(['anonymous','appearance','detector_track','high_res','appearance_reassignment','ocr_reassignment']);
+ const bars=[];
+ for(const team of data.roster){
+  const row=document.createElement('div'),track=byTeam.get(String(team)),n=data.frames.length;
+  row.style.cssText='display:grid;grid-template-columns:60px 1fr 66px;align-items:center;gap:6px;margin:5px 0';
+  const status=new Uint8Array(n);
+  for(const p of track?.points||[]){
+   const i=grid.get(p.t);
+   if(i!==undefined)status[i]=!p.estimated?1:identity.has(p.method)?2:3;
+  }
+  const bar=document.createElement('canvas'),mark=document.createElement('div'),wrap=document.createElement('div');
+  wrap.style.cssText='position:relative;min-width:0';
+  bar.width=n;bar.height=18;
+  bar.style.cssText='display:block;width:100%;height:18px;cursor:crosshair;border-radius:3px';
+  mark.style.cssText='position:absolute;top:0;bottom:0;width:2px;background:white;pointer-events:none';
+  const brush=bar.getContext('2d');
+  for(let i=0;i<n;i++){brush.fillStyle=colors[status[i]];brush.fillRect(i,0,1,18)}
+  const at=e=>Math.max(0,Math.min(n-1,Math.floor(e.offsetX/bar.clientWidth*n)));
+  bar.onmousemove=e=>{const i=at(e);bar.title=team+' · '+data.frames[i].t.toFixed(1)+' s · '+labels[status[i]]};
+  bar.onclick=e=>{
+   const phase=document.getElementById('phase');
+   if(phase && phase.value!=='full'){phase.value='full';phase.onchange()}
+   seek.value=data.frames[at(e)].t;seek.oninput();
+  };
+  wrap.append(bar,mark);bars.push(mark);
+  const pct=document.createElement('span');
+  pct.style.textAlign='right';pct.textContent=(100*status.filter(Boolean).length/n).toFixed(1)+'%';
+  row.append(String(team),wrap,pct);section.append(row);
+ }
+ document.getElementById('stats').closest('section').after(section);
+ const prior=draw;
+ const duration=data.frames.length/data.fps;
+ draw=function(){prior.apply(this,arguments);for(const bar of bars)bar.style.left=(100*current/duration)+'%'};
+ draw();
+})();
+</script>
+</html>

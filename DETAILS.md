@@ -2262,6 +2262,7 @@ Everything in a Lovat report is built from three inputs:
 
 | Run | Model | Changes | Correct names | Boxes in the right place | Cost per frame | Cost per match (840 frames) |
 |---|---|---|---|---|---|---|
+| [Extended coverage](#extended-coverage) | Local detector + CrabBots vH2 + gallery | 5,705 frames from seven Glendale qualifications | 33,559 original boxes preserved | 87.54% candidate slots and 92.03% map including estimates | $0 API | median 225.7 s added detector time |
 | [Glendale detectors](#glendale-detector-comparison) | Current + selective CrabBots vH2 | 285 sampled frames, no interpolation | Team identities not evaluated | 99 of 104 visible centers matched, 90.06% candidate slots | $0 API | median projected 344 s total |
 | [Glendale selective](#selective-recovery) | 48 crops + CrabBots appearance v2 | Seven full maps | 33,559 input box labels unchanged | 81.82% including estimates vs 80.38% | $0 API | 9.09 s median warm CPU extraction |
 | [Glendale map v3](#offline-path-smoothing) | Banded motion smoother and constrained paths | Cached 5 Hz maps | 311,901 input box labels unchanged | 81.49% including estimates, 70.89% with named boxes only | $0 API | $0 API, median added 52 ms |
@@ -2594,3 +2595,67 @@ Run in a vision environment with the original Glendale archive. Use fresh output
 At 0.10 the local model filled 94.44% of slots but proposed 121 capped boxes on the spot check with only 93 matched to the 104 centers. The selective method proposed 111 with 99 matches. Unmatched proposals are not confirmed false positives. The 90% target for correct direct sightings across all six slots remains unproven.
 
 **Full QM50 replay.** [Measured supplemental run](results/glendale_qm50_detector.log) used 539 of 825 prepared frames, including the post-match tail. It loaded vH2, read candidate frames and ran the detector in 140.12 seconds on the Mac GPU. On the 815 match frames at 5 Hz, the saved local candidates at 0.30 filled 3,993 of 4,890 slots. The extra vH2 detections at the same threshold raised that to 4,444. The old job took 199 seconds with a cached video, so adding this pass gives about 339 seconds against the 473-second actual start interval to QM51. The remaining 134 seconds would have to absorb video delay and any extra downstream work. Only the added detector pass ran anew. Neither the 90.88% count nor the time estimate verifies a live named-track result.
+
+## Extended coverage
+
+Choose **Extended coverage** for a single match or tournament. It applies the 48-tile gallery pass, recovers spare boxes and estimates short gaps. Install the optional [CrabBots checkpoints](https://huggingface.co/CrabbotsAI/CrabbotsScout/tree/340fade9975522ab60ca78cf984bc0b077bf72a3) in the app's runs folder. Weights are AGPL-3.0 and excluded from git.
+
+* `crabbots/appearance-v2/best.pt` enables the CrabBots gallery and the missing-teammate check. Without it, selective search falls back to ResNet18.
+* `crabbots/detector-vH2/best.pt` enables every-frame 1280-pixel inference. Its SHA-256 must match `benchmark_crabbots.HASHES`. Without it the recovery stage uses the existing detections. Inference resumes in complete chunks of 32 frames. Use a fresh run when replacing a source video.
+* For the CLI, add `--selective 2026cagle_qm61 --appearance-weights runs/crabbots/appearance-v2/best.pt --recover-coverage --vh2-weights runs/crabbots/detector-vH2/best.pt` to the full-match identity_paths.py command. Use the correct match key, original start time and standard 15-inch offset.
+
+The map keeps original frame labels. The interactive timeline separates named points, inferred identities, motion estimates and missing positions. Use Tracker only for original names without prior bridges. The map's before value measures coverage immediately before box recovery, after gallery processing. The archived baseline below precedes both passes.
+
+### Evidence and limits
+
+The recovery pass projects boxes onto the field, removes duplicates and rejects inconsistent size, color, travel or repeated bumper reads. Neighboring samples support weak detections. Track assignment grows from either direction. An isolated assignment by exclusion requires two already identified teammates, a previously established target and local support. A disputed team number can move only when a missing teammate has a previous gallery, a strong similarity advantage and at least 20 conflicting samples on at least three independent tracks. In QM61 this moved 508 positions from 6036 to 4 as **estimated** identities. The app quarantines the disputed gallery and retains the previous labels in original_points.
+
+Terrain estimates can join sightings up to five seconds apart. A longer gap up to ten seconds needs three quiet observations on each side, endpoints within 15 inches, a clear path and no nearby conflict in the input map. [Stationary validation](results/glendale_stationary.csv) found 21,735 of 22,172 eligible hidden samples within one meter at ten seconds. Two archived matches gained 67 samples from this rule. Predictions beyond an open edge stop after 0.4 seconds moving or one second stopped.
+
+[Seven full replays](results/glendale_dense.csv) cover every available archived Glendale frame folder, 815 samples each at 5 Hz. Six slots per frame include occluded and potentially absent robots. Candidate counts require detector boxes, remove duplicates, cap each known color at three and cap each frame at six. This stricter field filter differs from the earlier sparse benchmark. False positives can still fill slots.
+
+| Measurement | Local | With vH2 |
+|---|---:|---:|
+| Candidate slots out of 34,230 | 24,969 | 29,966 |
+| Frames with six candidates out of 5,705 | 881 | 2,683 |
+| Rough visible centers matched out of 104 | 88 | 100 |
+| Candidates in those 21 frames | 91 | 108 |
+| Map samples after gallery and recovery | 29,644 | 31,501 |
+
+[Before clutter screening](results/glendale_unfiltered.csv), the two detectors filled 90.57% of slots and the map reached 92.39%. Review found stable false tracks on a QM61 monitor and QM69 fuel. The filter rejects persistent, overlapping low-confidence local boxes when no strong detection, vH2 robot or repeated number supports that location in a four-second window on either side. This can also remove real stationary robots. The pre-filter local count was 81.21%. Use the 72.94% filtered baseline to isolate the detector comparison under the new rule.
+
+A [second visual spot check](results/glendale_visible_extra.csv) used one auto and one teleop frame per match with rough centers marked before matching. Local found 51 of 64 and the pair found 61 of 64. Together with the first check, 161 of 168 marked centers matched 175 candidates in 35 frames. These are small, nonrandom samples from the same seven videos, with partial occlusions and uncertain marks. The 95.83% visible-center hit rate cannot establish 95% coverage of all robots.
+
+The archived map had 27,513 samples. The final map includes 23,067 named positions including earlier accepted bridges, 5,876 estimated identities and 2,558 motion estimates. The [team breakdown](results/glendale_team_gaps.csv) gives 74.52% auto, 73.65% pause and 94.92% teleop coverage. QM57 alone accounts for 1,140 of 2,729 missing samples, including 728 for team 696. The roster denominator is unchanged. Only QM42 and QM52 reached 95% map coverage. No identity ground truth is available for these replays.
+
+[Event replay](results/glendale_recovery.csv) uses only cached boxes and existing maps for 67 full qualifications. Coverage rose from 266,986 to 282,718 of 327,630 samples (81.49% to 86.29%). Four maps reached 95%. compare_local verified all 311,901 source boxes and labels unchanged. In four simultaneous six-second masks per match, recovery restored 30,233 of 32,229 withheld positions. Of these, 29,536 landed within one meter and 372 missed by over two meters. This tests agreement with prior tracker assignments. Boxes, OCR votes and surrounding labels remain available.
+
+[Masking the same seven matches](results/glendale_mask_dense.csv) isolates vH2 before gallery or identity correction. Local recovery placed 3,036 of 3,265 held-out positions within one meter. With vH2, 3,117 reached that tolerance, 49 missed by over two meters and 42 remained unresolved.
+
+### Timing and alternatives
+
+On the test Mac the measured vH2 pass took 162–270 seconds per match, median 225.7 seconds. Combining each archived job with its measured detector and gallery extraction yields a median subtotal of 444 seconds versus 243 seconds for the archived jobs. Five of six ordinary intervals fit this subtotal. QM69 exceeded its 489-second interval by 10.5 seconds. QM52 preceded an overnight gap. These jobs reused video. Actual start spacing approximates end spacing for equal lengths. Model startup, final processing, network delay and queueing can increase latency. The seven jobs were not timed live.
+
+[Skipping complete frames](results/glendale_skip_complete.csv) used 4,824 instead of 5,705 second-pass frames. It retained 100 of 104 visible centers and 31,425 map samples, losing 76 overall. [Lower-camera registration](results/glendale_lower_views.jsonl) compared against local recovery before the missing-teammate correction. It gained 35 positions. [With the full detector and identity correction](results/glendale_lower_dense.jsonl) the lower cameras added 33 positions in QM42 and lost one in QM61. Neither alternative runs in the app.
+
+[Adding vA0 to the local and vH2 pair](results/glendale_gaps.csv) used the 1,922 frames with a missing map position in the original pre-filter replay. With the final clutter filter, this added 15 candidate slots and one mapped position across seven matches. The 104-center score stayed at 100. Inference took 664.73 seconds in total with other jobs running. Auxiliary predictions are pooled before deduplication in this experiment. The production app omits the third detector.
+
+### Reproduction
+
+Use the original 2026cagle retry2 map and ID archives, calibrated frame folders and local weights. Each output directory below must be new. The detector directory contains vA0.pt and vH2.pt. Replace mps with cuda or cpu as appropriate.
+
+```sh
+python evaluate_selective.py "$ROOT" runs/selected --appearance-weights runs/crabbots/appearance-v2/best.pt
+python dense_detector.py "$ROOT" "$DETECTORS" runs/dense --device mps
+python evaluate_dense.py "$ROOT/runs" runs/dense runs/selected runs/selected/gallery runs/maps
+python evaluate_dense.py "$ROOT/runs" runs/dense runs/selected runs/selected/gallery runs/skipped --skip-complete
+python evaluate_coverage_recovery.py "$ROOT/runs" runs/event
+python evaluate_stationary.py "$ROOT/runs"
+python evaluate_visible.py "$ROOT/runs" runs/dense
+python evaluate_lower_views.py "$ROOT" runs/lower runs/selected runs/lower.jsonl
+python evaluate_coverage_recovery.py "$ROOT/runs" runs/masked --dense runs/dense --matches 38 42 50 52 57 61 69
+python evaluate_lower_views.py "$ROOT" runs/lower runs/selected runs/lower_dense.jsonl --dense runs/dense --gallery runs/selected/gallery
+python evaluate_dense.py "$ROOT/runs" runs/dense runs/selected runs/selected/gallery runs/unfiltered --unfiltered
+python evaluate_gap_detector.py "$ROOT" "$DETECTORS/vA0.pt" runs/dense runs/selected runs/selected/gallery runs/unfiltered runs/gaps --unfiltered
+python evaluate_dense.py "$ROOT/runs" runs/gaps/merged runs/selected runs/selected/gallery runs/filtered_gaps
+```

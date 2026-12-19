@@ -130,6 +130,19 @@ class TournamentTests(unittest.TestCase):
         self.assertEqual([c[c.index("--selective")+1] for c in commands if "--selective" in c],
                          [job.meta["match_key"]])
 
+    def test_coverage_scout_with_full_detector(self):
+        self.body["naming"] = "coverage"
+        weights = B.RUNS / "crabbots" / "detector-vH2" / "best.pt"
+        weights.parent.mkdir(parents=True)
+        weights.touch()
+        job, steps = self.prepare([])
+        cmds = [s["cmd"] for s in steps]
+        self.assertIn("frozen",cmds[1])
+        cmd = next(c for c in cmds if "identity_paths.py" in c)
+        self.assertIn("--recover-coverage",cmd)
+        self.assertIn("--vh2-weights",cmd)
+        self.assertEqual(cmd[cmd.index("--selective")+1],job.meta["match_key"])
+
     def test_pause_restore_and_cancel_pending(self):
         B.tournament(dict(self.body, compact=True), True)
         B.control_event("pause", "2026cagle")

@@ -63,6 +63,7 @@ def main():
     parser.add_argument('--device',default='cpu')
     args = parser.parse_args()
     args.out.mkdir(parents=True)
+    (args.out/"gallery").mkdir()
     history = {}
     model = Models(args.root/'runs/temporal_multicamera_v1/weights/best.pt',args.device,args.appearance_weights)
     list(model.detect([np.zeros((320,320,3),np.uint8)]*8))
@@ -76,6 +77,7 @@ def main():
             cfg = json.loads((folder/'match_config.json').read_text())
             assert cfg['t0']==data['auto_start_s'] and cfg['fps']==data['fps']
             features = extract(data,folder/'frames',model,args.budget)
+            np.savez(args.out/"gallery"/f"qm{m}.npz",**gallery_rows(*features[:2]))
             stats,version = evaluate(data,features,history,args.root/f"runs/{name}_retry2_ids")
             row = dict(qm=m,**stats)
             print(row,flush=True)

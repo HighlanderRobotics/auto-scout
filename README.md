@@ -195,7 +195,11 @@ For the 2D autonomous map with these names (all six teams; the old map showed fo
 before drawing the map: Einstein 595 -> 644 correct boxes, still 0 wrong.
 Field positions use a seven-landmark camera calibration matched to the REBUILT manual field sizes
 (check image: `docs/images/einstein_calibration_v2.jpg`).
-[Glendale detector benchmark](DETAILS.md#glendale-detector-comparison) compares the current detector, both CrabBots detectors and a second pass on incomplete frames. This experiment measures box coverage before tracking, with a separate visual check. It is not an app setting.
+**Extended coverage** in match and tournament scouting uses the robot gallery and rechecks unused detector boxes. With the optional [CrabBots weights](DETAILS.md#extended-coverage), it also runs a second detector on every frame. Open a team's coverage bar to review a gap. Select Tracker only to inspect the original assignments.
+
+Across seven Glendale matches, the second detector raised candidate coverage from 72.94% to 87.54% after screening for clutter. The full pipeline mapped 92.03% of robot samples including estimates. These percentages measure availability. They do not establish identity accuracy. The second pass took a median 226 seconds on the test Mac. The default naming mode is unchanged.
+
+[Glendale detector benchmark](DETAILS.md#glendale-detector-comparison) compares the current detector, both CrabBots detectors and a second pass on incomplete frames. This experiment measures box coverage before tracking, with a separate visual check.
 
 For match and tournament scouting, **Fast + targeted search and robot gallery** uses frozen naming and up to 48 native-resolution crops per match. Install the optional [CrabBots encoder as described here](DETAILS.md#selective-recovery) for the strongest tested mode. Otherwise the gallery uses ResNet18. Across seven Glendale replays, coverage including estimates rose from 80.38% to 81.82% with the CrabBots model. One match supplied most of the gain.
 
