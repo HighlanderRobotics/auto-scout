@@ -2262,6 +2262,7 @@ Everything in a Lovat report is built from three inputs:
 
 | Run | Model | Changes | Correct names | Boxes in the right place | Cost per frame | Cost per match (840 frames) |
 |---|---|---|---|---|---|---|
+| [Corner track recovery](#corner-track-recovery) | Reconnect tracks using paired bumper reads and corner detections | Seven Glendale matches | 43 positions added, 33,559 source boxes preserved | 95.86% map, 91.03% candidates | $0 API | About 78 s of CPU OCR across seven cached matches |
 | [Appearance during OCR gaps](#appearance-during-ocr-gaps) | Repeated gallery matches and disagreement veto | Seven Glendale matches | 33,559 source boxes and all mapped positions retained | 43 disagreements in 5,918 reads at one second and 50 at five seconds | $0 API | Offline five-fold evaluation |
 | [Hidden start estimates](#hidden-start-estimates) | Estimate a far trench start after a delayed exit | Seven Glendale matches | 128 low-confidence estimates in QM38, unchanged source boxes and identity scores | 95.73% map including estimates, 91.03% candidates | $0 API | Offline replay |
 | [Far lane sightings](#far-lane-sightings) | Pair corner robot boxes with bumper stripes | Seven Glendale matches | 163 extra candidates, 33,559 original boxes preserved | 91.03% candidates, 95.36% map | $0 API | About 1.5 s for all seven from cache including controls |
@@ -2807,5 +2808,23 @@ python identity_benchmark.py "$NEW/starts" "$NEW/features" "$NEW/main" "$ROOT/ma
 python identity_benchmark.py "$NEW/starts" "$NEW/features" "$NEW/main" "$ROOT/matches" "$NEW/long_visual" --visual --seconds 5 --lanes "$NEW/lanes"
 python identity_benchmark.py "$NEW/starts" "$NEW/features" "$NEW/main" "$ROOT/matches" "$NEW/short_visual" --visual --seconds 1 --lanes "$NEW/lanes"
 python blind_review.py "$ROOT/matches" "$NEW/starts" "$NEW/short_visual/Trace.html"
+python glendale_dashboard.py "$NEW/short_visual" --visual
+```
+
+## Corner track recovery
+
+Run the local S1 reader on paired corner boxes when there are open slots. The [map extension](results/glendale_corner_track.csv) accepts a single same-color track between closely aligned endpoints, with at least two exact high-confidence reads of its team and camera observations for at least 40% of the missing frames. The field search limits adjustments to nine inches at observations and 21 inches elsewhere. It checks obstacles, speed and proximity to other mapped robots. Raw camera locations remain attached to the output.
+
+Only QM57 changed. Team 10166 gained 19 corner observations and 24 motion estimates over frames 629–671. Three consecutive bumper reads supported the association. Shifting the number timestamps by 200 frames in either direction prevented recovery. All 45 readable main-view checks in that window still agreed with the map, but they did not independently establish the missing team's identity. The seven matches now have 32,813 of 34,230 scheduled positions. This result includes the low-confidence hidden start. Direct counts remain frozen to avoid double counting.
+
+The [partial box experiment](results/glendale_corner_partial.csv) returned ten candidate additions from 2,479 queries. Circular time shifts returned 16 and 15. Exclude this method from coverage. Its score table is retained to document the failed control.
+
+BASE is the synchronized pre-fusion map directory used to register the corner cameras. The first command needs the vision environment and the Parallax source tree on PYTHONPATH. Use fresh output directories. Save the track scores as glendale_corner_track.csv in the visual dashboard results directory. Run the review command for each match whose map changed.
+
+```sh
+python corner_digits.py "$ROOT/matches" "$MODELS/s1_digits.pt" "$DIRECT" "$SCALES" "$NEW/lanes" "$CORNERS" "$NEW/reads"
+python corner_track.py "$NEW/short_visual" "$BASE" "$CORNERS" "$NEW/reads" "$NEW/tracks"
+python corner_partial.py "$NEW/tracks" "$DIRECT" "$SCALES" "$NEW/lanes" "$CORNERS" "$NEW/reads" "$NEW/partial"
+python review_crossings.py "$NEW/starts/57.json" "$NEW/short_visual/57.json" "$ROOT/matches/2026cagle_qm57/frames" "$NEW/short_visual/QM57.html" --lanes "$NEW/lanes/57.json" --extra "$NEW/tracks/57.json"
 python glendale_dashboard.py "$NEW/short_visual" --visual
 ```

@@ -30,19 +30,32 @@ if(hits.length){
  next.onclick=()=>{stop();show(hits.find(k=>k>+slider.value)??hits[0])};
  el('lane').append(next,'Yellow boxes mark additional corner detections on '+hits.length+' frames.');
 }
+const recovered=Object.keys(data.extra).map(Number).sort((a,b)=>a-b);
+if(recovered.length){
+ const btn=document.createElement('button');btn.textContent='Recovered corner track';
+ btn.onclick=()=>{stop();show(recovered[0])};el('lane').append(btn)
+}
 function show(k){
  k=Math.max(0,Math.min(data.frames.length-1,k));slider.value=k;
  const [t,rows]=data.frames[k];
  el('frame').src=data.url+'/f_'+String(k).padStart(4,'0')+'.jpg';
  el('clock').textContent=t.toFixed(1)+' s · frame '+k;
  el('overlay').replaceChildren();
- for(const {box:[x,y,u,v]} of data.lanes[k]??[]){
+ const extra=data.extra[k]??[];
+ for(const item of [...(data.lanes[k]??[]),...extra]){
+  if(!item.box)continue;
+  const [x,y,u,v]=item.box;
   const rect=document.createElementNS('http://www.w3.org/2000/svg','rect');
-  for(const [key,value] of Object.entries({x,y,width:u-x,height:v-y,fill:'none',stroke:'#ffdc64','stroke-width':4}))rect.setAttribute(key,value);
+  for(const [key,value] of Object.entries({x,y,width:u-x,height:v-y,fill:'none',stroke:item.team?'#69dbff':'#ffdc64','stroke-width':4}))rect.setAttribute(key,value);
   el('overlay').append(rect)
  }
  el('changes').replaceChildren();
- if(!rows.length)el('changes').textContent='No label change on this frame.';
+ for(const item of extra){
+  const card=document.createElement('article');
+  card.textContent=item.team+' · '+(item.box?'Corner detection in cyan':'Motion estimate')+(item.number?' · bumper read '+item.number:'');
+  el('changes').append(card)
+ }
+ if(!extra.length&&!rows.length)el('changes').textContent='No label change on this frame.';
  for(const [from,to,x,y] of rows){
   const box=document.createElement('article'),label=document.createElement('strong');
   label.textContent=to;box.append(from+' → ',label,' · '+x+'%, '+y+'%');el('changes').append(box)

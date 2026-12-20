@@ -51,6 +51,7 @@ def visual_comparison(results, rows):
     visual = read(results/'glendale_visual_1s.csv')
     stress = read(results/'glendale_visual_5s.csv')
     probe = read(results/'glendale_appearance_probe.csv')
+    corner = read(results/'glendale_corner_track.csv')
     for r in rows:
         q = r['qm']
         a,b,c,p = baseline[q],visual[q],stress[q],probe[q]
@@ -62,7 +63,11 @@ def visual_comparison(results, rows):
                 raise ValueError(f'Unpaired experiment in QM{q}')
         if p['agree']+p['disagree']+p['abstain']!=r['readable']:
             raise ValueError(f'Inconsistent appearance coverage in QM{q}')
-        r.update(b,old_short=r['wrong_after'],old_long=a['wrong_after'],
+        ctrack = corner[q]
+        if (ctrack['before']!=r['mapped'] or ctrack['source_boxes']!=r['source_boxes']
+                or ctrack['after']!=r['mapped']+ctrack['sightings']+ctrack['motion']):
+            raise ValueError(f'Inconsistent corner recovery in QM{q}')
+        r.update(b,mapped=ctrack['after'],camera=ctrack['sightings'],motion=ctrack['motion'],old_short=r['wrong_after'],old_long=a['wrong_after'],
                  new_long=c['wrong_after'],visual_agree=p['agree'],
                  visual_disagree=p['disagree'],abstain=p['abstain'])
 
@@ -91,7 +96,9 @@ def build(results, folder, visual=False):
                   fixed=t['fixed'],added=t['introduced'])
     values['comparison'] = ''
     if visual:
-        values['comparison'] = f"""<h2>What happens when numbers disappear?</h2>
+        values['comparison'] = f"""<h2>What did the corner tracks recover?</h2>
+<p>Number-confirmed tracks added {t['camera']} camera positions and {t['motion']} motion estimates to the map. The candidate total is unchanged. Choose Recovered corner track in QM57 to inspect team 10166. The identity comparison below was run before this map extension.</p>
+<h2>What happens when numbers disappear?</h2>
 <p>Adding repeated appearance matches changed disagreements from {t['old_short']} to {t['wrong_after']} for one-second gaps and from {t['old_long']} to {t['new_long']} for five-second gaps. Both tests withheld the same {t['readable']:,} reads in different groups. The table above uses the one-second test.</p>
 <p>On its own, the appearance model agreed with {t['visual_agree']:,} readings, disagreed with {t['visual_disagree']} and abstained on {t['abstain']:,}. The camera still saw the robots. These tests hide OCR results only.</p>"""
     for k,v in values.items():
