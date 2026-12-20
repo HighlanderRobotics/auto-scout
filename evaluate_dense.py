@@ -34,7 +34,7 @@ def measure(data, primary, combined, q):
     return counts
 
 
-def replay(root, dense, selected, gallery, out, q, skip_complete=False, unfiltered=False, lane_frames=None):
+def replay(root, dense, selected, gallery, out, q, skip_complete=False, unfiltered=False, lane_frames=None, refine=False):
     key=f'2026cagle_qm{q}_retry2'
     ids=root/f'{key}_ids'
     tracks=json.loads((ids/'tracklets.json').read_text())['frames']
@@ -70,7 +70,7 @@ def replay(root, dense, selected, gallery, out, q, skip_complete=False, unfilter
         counts['side_read_s'] = round(perf_counter()-start,3)
         if not lanes:
             raise ValueError('Expected split broadcast frames')
-    result=apply(data,tracks,evidence,extra,boxes=combined,lanes=lanes,lane_history=lane_history)
+    result=apply(data,tracks,evidence,extra,boxes=combined,lanes=lanes,lane_history=lane_history,refine=refine)
     if lane_frames:
         counts['lane_supported'] = result['summary']['coverage_pass']['methods'].get('lane_camera',0)
         counts['lane_motion'] = result['summary']['coverage_pass']['methods'].get('lane_motion',0)
@@ -88,7 +88,7 @@ def replay(root, dense, selected, gallery, out, q, skip_complete=False, unfilter
             if not p.get('estimated'):
                 counts['original_named']+=1
             elif p['method'] in ('appearance','anonymous','high_res','appearance_reassignment',
-                                 'ocr_reassignment','detector_track','lane_camera'):
+                                 'ocr_reassignment','detector_track','lane_camera','fragment_box','opening_handoff'):
                 counts['estimated_identity']+=1
             else:
                 counts['estimated_motion']+=1
@@ -101,6 +101,7 @@ if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
     for name in ('root','dense','selected','gallery','out'):
         p.add_argument(name,type=Path)
+    p.add_argument("--refine",action="store_true",help="Use the current app continuity and opening pass")
     p.add_argument("--lane-frames",type=Path)
     p.add_argument("--unfiltered",action="store_true",help="Measure the effect of static clutter screening")
     p.add_argument("--skip-complete",action="store_true")
@@ -109,7 +110,7 @@ if __name__=='__main__':
     args.out.mkdir(parents=True)
     with (args.out/'dense.csv').open('x') as f:
         for i,q in enumerate(args.matches):
-            row=replay(args.root,args.dense,args.selected,args.gallery,args.out,q,args.skip_complete,args.unfiltered,args.lane_frames)
+            row=replay(args.root,args.dense,args.selected,args.gallery,args.out,q,args.skip_complete,args.unfiltered,args.lane_frames,args.refine)
             if not i:
                 writer=csv.DictWriter(f,row.keys(),lineterminator='\n')
                 writer.writeheader()

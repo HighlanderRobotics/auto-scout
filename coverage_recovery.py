@@ -337,7 +337,7 @@ def recover(data,boxes,allow_elimination=True):
     return data
 
 
-def apply(data, tracks, evidence=(), second=None, *, boxes=None, lanes=None, lane_history=None):
+def apply(data, tracks, evidence=(), second=None, *, boxes=None, lanes=None, lane_history=None, refine=True):
     """Recover the map, keeping all raw names and frame detections separate."""
     from edge_motion import edges
     if data.get('summary',{}).get('coverage_pass'):
@@ -351,6 +351,18 @@ def apply(data, tracks, evidence=(), second=None, *, boxes=None, lanes=None, lan
         import lane_camera
         lane_camera.recover(data,lanes,lane_history)
         data['identity_note'] += ' Lower-camera bumper locations and their identities are estimates.'
+    if refine and second and data['fps']==5 and len(data['frames'])>=300:
+        import continuity
+        import gap_evidence
+        from time import perf_counter
+        started = perf_counter()
+        gap_evidence.join_opening(data,track_votes(tracks,evidence,data['roster']))
+        gap_evidence.recover(data,boxes,lanes)
+        continuity.repair(data)
+        continuity.starts(data)
+        data['summary']['refinement_seconds'] = round(perf_counter()-started,4)
+        data['identity_note'] += (' Parked fragments, continuity repairs and short '
+                                  'starting-line predictions are estimated. Original labels are retained.')
     results = samples(data)
     counts = Counter(p.get('method','named') for pts in results.values() for p in pts.values())
     data['summary']['estimated_path_points'] = sum(

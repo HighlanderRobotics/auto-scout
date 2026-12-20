@@ -2262,6 +2262,7 @@ Everything in a Lovat report is built from three inputs:
 
 | Run | Model | Changes | Correct names | Boxes in the right place | Cost per frame | Cost per match (840 frames) |
 |---|---|---|---|---|---|---|
+| [Continuity repair](#continuity-repair) | Rejoin detector fragments and repair short jumps | Seven full replays | 33,559 original boxes, 4,518 of 4,872 masked positions within 1 m | 95.16% map coverage, 96.29% teleop | $0 API | Under 0.2 s per replay for refinement |
 | [Lower-camera recovery](#lower-camera-recovery) | Extended coverage + far-side bumper estimates | Seven full replays | 33,559 source boxes and all prior positions unchanged | 93.83% map coverage, 95.33% teleop | $0 API | 12–15 s per match for separate frame reads |
 | [Extended coverage](#extended-coverage) | Local detector + CrabBots vH2 + gallery | 5,705 frames from seven Glendale qualifications | 33,559 original boxes preserved | 87.54% candidate slots and 92.03% map including estimates | $0 API | median 225.7 s added detector time |
 | [Glendale detectors](#glendale-detector-comparison) | Current + selective CrabBots vH2 | 285 sampled frames, no interpolation | Team identities not evaluated | 99 of 104 visible centers matched, 90.06% candidate slots | $0 API | median projected 344 s total |
@@ -2689,4 +2690,20 @@ To reproduce, first run the main-camera benchmark in the Extended coverage secti
 ```sh
 python evaluate_dense.py "$ROOT/runs" runs/dense runs/selected runs/selected/gallery runs/lanes --lane-frames "$ROOT/matches"
 python evaluate_lane_recovery.py runs/maps runs/lanes runs/lane_results.csv --frames "$ROOT/matches"
+```
+
+## Continuity repair
+
+The [seven replay audit](results/glendale_continuity.csv) compares the lower-camera maps with the revised 5 Hz vH2 pass. All six roster slots count on every frame. The [detector comparison and timing](results/glendale_refined.csv) uses stored predictions and a fresh chronological calibration history. The local and vH2 pair still supplied 29,966 detector candidates (87.54%). The map grew from 32,119 to 32,572 of 34,230 positions. It includes 22,948 earlier named positions including bridges, 6,379 estimated identities and 3,245 motion estimates. Autonomous reached 88.29% and teleop reached 96.29%. These are development replays with no independent team identity labels.
+
+The pass runs automatically when auxiliary detections are available at 5 Hz on at least 300 frames. It links unused boxes to nearby tracks through reachable field paths. Sparse stationary fragments between two anchors need supporting lower-camera sightings before, during and after the fragment. This recovered 51 positions for 9696 in QM57, including ten detector samples. A separate rule rejoins a stationary track when its name changes at the transition to driving, the source has no repeated number and later reads support the new name. In QM57 it moved 74 samples from 696 to 10166 without increasing coverage. Team 696 still has 802 unresolved samples. The raw view retains the earlier assignment. Either label could be wrong.
+
+Continuity repair replaces weak points near gaps only when a route clears obstacles and other tracks, spans at most five seconds and stays under the speed limit. Jumps exceeding 180 inches per second plus 12 inches of tolerance fell from 212 to 169. On each eligible test window we removed five named points and moved a sixth by 225 inches, marking it as a weak bridge. Of 4,872 affected positions, 4,530 were reconstructed and 4,518 were within one meter. In a separate one-second opening test on 67 archived maps, the starting-line model returned 625 of 655 eligible samples, with 596 within one meter and 14 over two meters away. Both tests measure agreement with the original tracker. Genuine occlusions and identity switches may be harder.
+
+The estimated median job took 451 seconds on the test Mac. Median paired overhead was 240 seconds including the second detector. Five of six ordinary intervals fit, with QM69 exceeding its interval by 20 seconds. QM52 preceded an overnight break. The estimate combines archived jobs using cached video with separately measured passes. Additional startup, queueing and video delays may affect live use.
+
+To reproduce, rerun the lower-camera evaluation with --refine in a new output directory. Then run the audit with the previous maps, revised maps and original archive.
+
+```sh
+.venv/bin/python evaluate_continuity.py runs/lanes runs/refined "$ROOT/runs"
 ```
