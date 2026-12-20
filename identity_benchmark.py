@@ -47,7 +47,7 @@ def crosscheck(data, refs, include):
     return total
 
 
-def evaluate(maps, features, detections, matches, out, q):
+def evaluate(maps, features, detections, matches, out, q, lanes=None):
     original=json.loads((maps/f'{q}.json').read_text())
     data=deepcopy(original)
     items=list(load_features(features/str(q),detections/str(q)))
@@ -67,7 +67,8 @@ def evaluate(maps, features, detections, matches, out, q):
     raw=compare_local(snapshot(original),snapshot(data))
     if any(n for key,n in raw.items() if key!='same'):
         raise ValueError('Changed original detections')
-    windows=build(original,data,matches/f'2026cagle_qm{q}/frames',out/f'QM{q}.html')
+    extra=json.loads((lanes/f'{q}.json').read_text()) if lanes else None
+    windows=build(original,data,matches/f'2026cagle_qm{q}/frames',out/f'QM{q}.html',extra)
     (out/f'{q}.json').write_text(json.dumps(data))
     return dict(qm=q,source_boxes=raw['same'],intervals=len(windows),
                 relabeled=sum(data['summary']['parallax_relabel'].values()),
@@ -82,12 +83,13 @@ if __name__=='__main__':
     p=argparse.ArgumentParser()
     for key in ('maps','features','detections','matches','out'):
         p.add_argument(key,type=Path)
+    p.add_argument('--lanes',type=Path)
     p.add_argument('--only',nargs='+',type=int,default=MATCHES)
     args=p.parse_args()
     args.out.mkdir(parents=True)
     with (args.out/'scores.csv').open('x') as f:
         for index,q in enumerate(args.only):
-            row=evaluate(args.maps,args.features,args.detections,args.matches,args.out,q)
+            row=evaluate(args.maps,args.features,args.detections,args.matches,args.out,q,args.lanes)
             if index==0:
                 writer=csv.DictWriter(f,row,lineterminator='\n')
                 writer.writeheader()

@@ -2262,6 +2262,7 @@ Everything in a Lovat report is built from three inputs:
 
 | Run | Model | Changes | Correct names | Boxes in the right place | Cost per frame | Cost per match (840 frames) |
 |---|---|---|---|---|---|---|
+| [Far lane sightings](#far-lane-sightings) | Pair corner robot boxes with bumper stripes | Seven Glendale matches | 163 extra candidates, 33,559 original boxes preserved | 91.03% candidates, 95.36% map | $0 API | About 1.5 s for all seven from cache including controls |
 | [Glendale identity replay](#glendale-identity-replay) | Recover isolated track fragments and check crossings | Seven Glendale matches | 33,559 original boxes unchanged, 97 to 55 disagreements with 5,918 withheld reads | 95.36% map, 90.55% candidates | $0 API | Offline replay, QM69 identity features took 257 s on the test Mac |
 | [Guided detection](#guided-detection-and-blind-review) | High-resolution vH2 on 1,646 missing sightings | Seven Glendale matches | Detector-only audit on unchanged maps | 30,995 candidates, 90.55% | $0 API | 38.29 s median concurrent inference |
 | [Parallax fusion](#parallax-fusion) | Main and two corner views, gap-only merge | Seven Glendale matches | All 33,559 original boxes retained | 90.45% candidates, 95.25% map coverage | $0 API | Median extra 189 s main, 500 s corners in concurrent runs |
@@ -2760,11 +2761,18 @@ The [identity replay](results/glendale_identity.csv) checks two samples in five 
 
 Of 5,845 strictly associated reads, conflicts fell from 62 to 24. The correction resolved 38 and introduced zero on that sample. Of 5,918 broader reads, disagreements fell from 97 to 55 (0.93% after), with 26 unmatched and 5,837 in agreement. QM57 and QM61 accounted for 33 of the 55 remaining disagreements. All 33,559 original boxes were retained. The fully fitted replays changed 656 team assignments in seven intervals and preserved every position from the fragment pass.
 
-Use fresh output folders. The following commands assume the caches from Parallax fusion. The dashboard uses the versioned results by default. To review another run, supply --results with a directory containing the four matching score tables, including the fragment and identity scores copied from their respective output folders.
+Use fresh output folders. The following commands assume the caches from Parallax fusion. The dashboard uses the versioned results by default. To review another run, supply --results with a directory containing the five matching score tables, including the fragment and identity scores copied from their respective output folders.
 
 ```sh
 python fragment_recovery.py "$MERGED" "$DIRECT" "$NEW/fragments"
-python identity_benchmark.py "$NEW/fragments" "$NEW/features" "$NEW/main" "$ROOT/matches" "$NEW/review"
+python lane_sightings.py "$NEW/fragments" "$DIRECT" "$SCALES" "$CORNERS" "$NEW/lanes"
+python identity_benchmark.py "$NEW/fragments" "$NEW/features" "$NEW/main" "$ROOT/matches" "$NEW/review" --lanes "$NEW/lanes"
 python blind_review.py "$ROOT/matches" "$NEW/fragments" "$NEW/review/Trace.html"
 python glendale_dashboard.py "$NEW/review"
 ```
+
+## Far lane sightings
+
+The [far lane check](results/glendale_lane_sightings.csv) uses SCALES from score_guided.py with both resolutions and CORNERS from parallax_corner.py. Keep its scores.csv as glendale_lane_sightings.csv with the other dashboard results. Replay pages with lane data show the additional boxes in yellow. The field location comes from the lane estimate. A candidate requires a current corner robot box, its own paired bumper of the expected alliance, proximity to a measured stripe or its one-frame midpoint and overlap with another frame. Reject duplicates by both pixel overlap and a 40-inch field exclusion. No change is made to map positions or labels.
+
+QM50 added nine, QM57 added 17 and QM69 added 137 for a total of 31,158 of 34,230 possible detections. Circular shifts of the corner cache by minus and plus 200 frames returned two and zero respectively. These controls test timing dependence and cannot measure precision. The main-view center check stayed at 161 of 168. Three new corner boxes occurred on those frames, outside the annotated camera. This experiment uses the existing offline caches and does not establish live turnaround.

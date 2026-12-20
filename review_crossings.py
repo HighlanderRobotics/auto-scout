@@ -6,7 +6,7 @@ from itertools import groupby
 from coverage_recovery import samples
 
 
-def build(original, revised, folder, output):
+def build(original, revised, folder, output, lanes=None):
     old,new = samples(original),samples(revised)
     teams = original['roster']
     frames = []
@@ -26,7 +26,7 @@ def build(original, revised, folder, output):
         groups.append([keys[0],keys[-1]])
     assert all((folder/f'f_{k:04d}.jpg').is_file() for k in range(len(frames)))
     template = Path(__file__).with_name('review_crossings.html').read_text()
-    data = dict(frames=frames,groups=groups,url=folder.resolve().as_uri(),match=folder.parent.name)
+    data = dict(lanes=lanes or {},frames=frames,groups=groups,url=folder.resolve().as_uri(),match=folder.parent.name)
     output.parent.mkdir(exist_ok=True,parents=True)
     output.write_text(template.replace('__DATA__',json.dumps(data).replace('<','\\u003c')))
     return groups
@@ -36,6 +36,7 @@ if __name__ == '__main__':
     p = argparse.ArgumentParser()
     for key in ('original','revised','folder','output'):
         p.add_argument(key,type=Path)
+    p.add_argument('--lanes',type=Path)
     args = p.parse_args()
     print(build(json.loads(args.original.read_text()),json.loads(args.revised.read_text()),
-                args.folder,args.output))
+                args.folder,args.output,json.loads(args.lanes.read_text()) if args.lanes else None))
