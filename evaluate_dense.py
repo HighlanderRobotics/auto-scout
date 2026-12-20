@@ -34,7 +34,7 @@ def measure(data, primary, combined, q):
     return counts
 
 
-def replay(root, dense, selected, gallery, out, q, skip_complete=False, unfiltered=False, lane_frames=None, refine=False):
+def replay(root, dense, selected, gallery, out, q, skip_complete=False, unfiltered=False, lane_frames=None, refine=False, parallax=None):
     key=f'2026cagle_qm{q}_retry2'
     ids=root/f'{key}_ids'
     tracks=json.loads((ids/'tracklets.json').read_text())['frames']
@@ -53,7 +53,14 @@ def replay(root, dense, selected, gallery, out, q, skip_complete=False, unfilter
     primary=list(project(data,tracks,None,evidence))
     if skip_complete:
         extra={k:v for k,v in extra.items() if len(direct(primary,k))<6}
-    combined=list(project(data,tracks,extra,evidence))
+    additional = None
+    if parallax:
+        from evaluate_parallax import proposals
+        raw = read_extra(parallax/str(q))
+        if set(raw)!=set(range(815)):
+            raise ValueError('Missing Parallax frames')
+        additional = {k:proposals(v) for k,v in raw.items()}
+    combined=list(project(data,tracks,extra,evidence,additional=additional))
     counts=measure(data,primary,combined,q)
     counts["vh2_frames"]=len(extra)
     local=apply(deepcopy(data),tracks,evidence,boxes=primary)
@@ -103,6 +110,7 @@ if __name__=='__main__':
         p.add_argument(name,type=Path)
     p.add_argument("--refine",action="store_true",help="Use the current app continuity and opening pass")
     p.add_argument("--lane-frames",type=Path)
+    p.add_argument("--parallax",type=Path)
     p.add_argument("--unfiltered",action="store_true",help="Measure the effect of static clutter screening")
     p.add_argument("--skip-complete",action="store_true")
     p.add_argument('--matches',nargs='+',type=int,default=MATCHES)
@@ -110,7 +118,7 @@ if __name__=='__main__':
     args.out.mkdir(parents=True)
     with (args.out/'dense.csv').open('x') as f:
         for i,q in enumerate(args.matches):
-            row=replay(args.root,args.dense,args.selected,args.gallery,args.out,q,args.skip_complete,args.unfiltered,args.lane_frames,args.refine)
+            row=replay(args.root,args.dense,args.selected,args.gallery,args.out,q,args.skip_complete,args.unfiltered,args.lane_frames,args.refine,args.parallax)
             if not i:
                 writer=csv.DictWriter(f,row.keys(),lineterminator='\n')
                 writer.writeheader()

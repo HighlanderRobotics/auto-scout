@@ -91,12 +91,12 @@ def suppress_clutter(rows, fps):
         yield kept
 
 
-def observations(data, tracks, second=None, evidence=()):
-    rows=list(project_boxes(data,tracks,second,evidence))
+def observations(data, tracks, second=None, evidence=(), *, additional=None):
+    rows=list(project_boxes(data,tracks,second,evidence,additional=additional))
     yield from suppress_clutter(rows,data['fps'])
 
 
-def project_boxes(data, tracks, second=None, evidence=()):
+def project_boxes(data, tracks, second=None, evidence=(), *, additional=None):
     """Project and deduplicate primary and auxiliary boxes, excluding bumper detections."""
     votes = track_votes(tracks,evidence,data["roster"])
     guard = guard_for(data)
@@ -113,6 +113,9 @@ def project_boxes(data, tracks, second=None, evidence=()):
             for x,y,u,v,s,cls in second.get(k,[]):
                 if cls in (0,1):
                     proposals.append(([x+x0,y+y0,u+x0,v+y0],s,('red','blue')[int(cls)],'vH2'))
+        if additional:
+            for (x,y,u,v),score,side,origin in additional.get(k,()):
+                proposals.append(([x+x0,y+y0,u+x0,v+y0],score,side,origin))
         kept = []
         for box,score,side,origin in sorted(proposals,key=lambda p:-p[1]):
             if score<.1 or guard.reason(k,box):

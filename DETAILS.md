@@ -2262,6 +2262,7 @@ Everything in a Lovat report is built from three inputs:
 
 | Run | Model | Changes | Correct names | Boxes in the right place | Cost per frame | Cost per match (840 frames) |
 |---|---|---|---|---|---|---|
+| [Parallax benchmark](#parallax-benchmark) | Experimental main-camera V5 fusion | QM38 and QM57 pilot | 38 of 42 marked centers for baseline and combined | 7,911 to 7,940 candidate slots of 9,780 | $0 API | 181–188 s extra per match on the test Mac |
 | [Continuity repair](#continuity-repair) | Rejoin detector fragments and repair short jumps | Seven full replays | 33,559 original boxes, 4,518 of 4,872 masked positions within 1 m | 95.16% map coverage, 96.29% teleop | $0 API | Under 0.2 s per replay for refinement |
 | [Lower-camera recovery](#lower-camera-recovery) | Extended coverage + far-side bumper estimates | Seven full replays | 33,559 source boxes and all prior positions unchanged | 93.83% map coverage, 95.33% teleop | $0 API | 12–15 s per match for separate frame reads |
 | [Extended coverage](#extended-coverage) | Local detector + CrabBots vH2 + gallery | 5,705 frames from seven Glendale qualifications | 33,559 original boxes preserved | 87.54% candidate slots and 92.03% map including estimates | $0 API | median 225.7 s added detector time |
@@ -2707,3 +2708,19 @@ To reproduce, rerun the lower-camera evaluation with --refine in a new output di
 ```sh
 .venv/bin/python evaluate_continuity.py runs/lanes runs/refined "$ROOT/runs"
 ```
+
+## Parallax benchmark
+
+The [two-match pilot](results/glendale_parallax_pilot.csv) uses identical 815-frame main-camera intervals. V5 at 960 pixels contributed 29 net candidate slots and zero additional hits on the existing center annotations. The three-model replay of QM57 retained all 4,188 original boxes according to compare_local. Its map stayed at 4,001 of 4,890 positions. Four more samples used an estimated identity in place of motion. The detector took 180.65 seconds on QM57 including first inference, and 187.82 seconds on QM38 with concurrent work. Keep these development runs separate from a full seven-match result.
+
+Use [Team Paradox's published checkpoints](https://huggingface.co/collections/TeamParadox/parallax) separately and check their respective licenses. The scripts use local, hash-checked weights. For identity features, put a compatible [Parallax source tree](https://github.com/Paradox2102/frc-vision-scorer) on PYTHONPATH with its inference dependencies. The model scripts require a vision environment with PyTorch and Ultralytics. ROOT points at the Auto Scout archive. Set NEW to a fresh output folder. DET points to the existing vH2 frame cache. MODELS contains the downloaded files.
+
+```sh
+python parallax_detector.py "$ROOT" "$MODELS/det_v5_main_yolo26l.pt" "$NEW/main"
+python evaluate_parallax.py "$ROOT/runs" "$DET" "$NEW/main"
+python parallax_identity.py "$ROOT" "$MODELS" "$NEW/main" "$NEW/features" --matches 57
+```
+
+To compare mapped positions, add --parallax "$NEW/main" to the chronological continuity replay. Bumper detections supply color only, and each can support at most one whole robot. Feature extraction retains unmatched and declined readings for audit. It does not change the default tracker.
+
+For an independent identity evaluation, use score_visible_identity.py with a map directory and a reference CSV. Annotate every roster slot for the seven replays at 5 Hz without seeing model predictions. Fields are qm,frame,team,status,x_in,y_in. Use visible with the floor center in inches, hidden or absent with empty coordinates. The scorer matches within one meter by location alone before testing the name. Missing positions count against correct time. Incorrect names count against visible time. A complete trace and independent review of visibility are required before quoting the 90% and 1% metrics.
