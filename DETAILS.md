@@ -2262,6 +2262,7 @@ Everything in a Lovat report is built from three inputs:
 
 | Run | Model | Changes | Correct names | Boxes in the right place | Cost per frame | Cost per match (840 frames) |
 |---|---|---|---|---|---|---|
+| [Hidden start estimates](#hidden-start-estimates) | Estimate a far trench start after a delayed exit | Seven Glendale matches | 128 low-confidence estimates in QM38, unchanged source boxes and identity scores | 95.73% map including estimates, 91.03% candidates | $0 API | Offline replay |
 | [Far lane sightings](#far-lane-sightings) | Pair corner robot boxes with bumper stripes | Seven Glendale matches | 163 extra candidates, 33,559 original boxes preserved | 91.03% candidates, 95.36% map | $0 API | About 1.5 s for all seven from cache including controls |
 | [Glendale identity replay](#glendale-identity-replay) | Recover isolated track fragments and check crossings | Seven Glendale matches | 33,559 original boxes unchanged, 97 to 55 disagreements with 5,918 withheld reads | 95.36% map, 90.55% candidates | $0 API | Offline replay, QM69 identity features took 257 s on the test Mac |
 | [Guided detection](#guided-detection-and-blind-review) | High-resolution vH2 on 1,646 missing sightings | Seven Glendale matches | Detector-only audit on unchanged maps | 30,995 candidates, 90.55% | $0 API | 38.29 s median concurrent inference |
@@ -2761,12 +2762,14 @@ The [identity replay](results/glendale_identity.csv) checks two samples in five 
 
 Of 5,845 strictly associated reads, conflicts fell from 62 to 24. The correction resolved 38 and introduced zero on that sample. Of 5,918 broader reads, disagreements fell from 97 to 55 (0.93% after), with 26 unmatched and 5,837 in agreement. QM57 and QM61 accounted for 33 of the 55 remaining disagreements. All 33,559 original boxes were retained. The fully fitted replays changed 656 team assignments in seven intervals and preserved every position from the fragment pass.
 
-Use fresh output folders. The following commands assume the caches from Parallax fusion. The dashboard uses the versioned results by default. To review another run, supply --results with a directory containing the five matching score tables, including the fragment and identity scores copied from their respective output folders.
+Use fresh output folders. The following commands assume the caches from Parallax fusion. The dashboard uses the versioned results by default. To review another run, supply --results with a directory containing the six matching score tables, including the fragment and identity scores copied from their respective output folders.
 
 ```sh
 python fragment_recovery.py "$MERGED" "$DIRECT" "$NEW/fragments"
 python lane_sightings.py "$NEW/fragments" "$DIRECT" "$SCALES" "$CORNERS" "$NEW/lanes"
-python identity_benchmark.py "$NEW/fragments" "$NEW/features" "$NEW/main" "$ROOT/matches" "$NEW/review" --lanes "$NEW/lanes"
+python hidden_start.py "$NEW/fragments" "$DIRECT" "$SCALES" "$NEW/lanes" "$ROOT/matches" "$NEW/starts"
+python check_hidden_start.py "$NEW/fragments" "$ROOT/matches" "$NEW/controls.csv"
+python identity_benchmark.py "$NEW/starts" "$NEW/features" "$NEW/main" "$ROOT/matches" "$NEW/review" --lanes "$NEW/lanes"
 python blind_review.py "$ROOT/matches" "$NEW/fragments" "$NEW/review/Trace.html"
 python glendale_dashboard.py "$NEW/review"
 ```
@@ -2776,3 +2779,11 @@ python glendale_dashboard.py "$NEW/review"
 The [far lane check](results/glendale_lane_sightings.csv) uses SCALES from score_guided.py with both resolutions and CORNERS from parallax_corner.py. Keep its scores.csv as glendale_lane_sightings.csv with the other dashboard results. Replay pages with lane data show the additional boxes in yellow. The field location comes from the lane estimate. A candidate requires a current corner robot box, its own paired bumper of the expected alliance, proximity to a measured stripe or its one-frame midpoint and overlap with another frame. Reject duplicates by both pixel overlap and a 40-inch field exclusion. No change is made to map positions or labels.
 
 QM50 added nine, QM57 added 17 and QM69 added 137 for a total of 31,158 of 34,230 possible detections. Circular shifts of the corner cache by minus and plus 200 frames returned two and zero respectively. These controls test timing dependence and cannot measure precision. The main-view center check stayed at 161 of 168. Three new corner boxes occurred on those frames, outside the annotated camera. This experiment uses the existing offline caches and does not establish live turnaround.
+
+## Hidden start estimates
+
+The optional [opening pass](results/glendale_hidden_start.csv) assumes that one missing robot stayed near the starting line behind the hub until emerging in the far trench. It requires a delayed continuous exit with at least two confident named samples. A prior main-view detection in the lane, another mapped robot in the proposed path, appreciable foreground changes on either side of the hub or no visible movement at the exit veto the estimate. Movement entirely inside the occlusion remains possible. The thresholds were developed on Glendale footage with the 2026 layout at 5 Hz.
+
+Only QM38 team 9772 qualified. The first 25.6 seconds are explicitly tagged hidden_start and low confidence. The maximum fraction of changed pixels in the sampled strips was 7.2% before emergence and 38.5% in the exit strip afterward. These 128 estimated positions raised the map total from 32,642 to 32,770 of 34,230. They provide no additional direct detections. QM57 team 696 has no supported exit and receives no new positions. Use the original fragment maps to omit the assumption. The dashboard expects the starts score table under glendale_hidden_start.csv.
+
+The [masked opening check](results/glendale_hidden_controls.csv) removes earlier positions from other tracks, omits detector vetoes and tests the first eligible exit for each team. Only two other tracks fit. The motion and collision checks rejected QM61 team 4964. In QM57 team 8533, 64 of 67 withheld detector or camera positions were within one meter, with a median distance of 28.76 inches. These machine references are correlated within one track. They cannot establish actual opening accuracy or visible identity accuracy.
