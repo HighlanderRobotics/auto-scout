@@ -2262,6 +2262,7 @@ Everything in a Lovat report is built from three inputs:
 
 | Run | Model | Changes | Correct names | Boxes in the right place | Cost per frame | Cost per match (840 frames) |
 |---|---|---|---|---|---|---|
+| [Glendale identity replay](#glendale-identity-replay) | Recover isolated track fragments and check crossings | Seven Glendale matches | 33,559 original boxes unchanged, 97 to 55 disagreements with 5,918 withheld reads | 95.36% map, 90.55% candidates | $0 API | Offline replay, QM69 identity features took 257 s on the test Mac |
 | [Guided detection](#guided-detection-and-blind-review) | High-resolution vH2 on 1,646 missing sightings | Seven Glendale matches | Detector-only audit on unchanged maps | 30,995 candidates, 90.55% | $0 API | 38.29 s median concurrent inference |
 | [Parallax fusion](#parallax-fusion) | Main and two corner views, gap-only merge | Seven Glendale matches | All 33,559 original boxes retained | 90.45% candidates, 95.25% map coverage | $0 API | Median extra 189 s main, 500 s corners in concurrent runs |
 | [Parallax benchmark](#parallax-benchmark) | Experimental main-camera V5 fusion | QM38 and QM57 pilot | 38 of 42 marked centers for baseline and combined | 7,911 to 7,940 candidate slots of 9,780 | $0 API | 181–188 s extra per match on the test Mac |
@@ -2748,3 +2749,22 @@ The [initial identity check](results/glendale_identity_pilot.csv) covers QM38 an
 Add --save-direct to the evaluate_dense.py corner replay to write the direct folder. Use guided_detection.py with the merged maps, per-frame direct candidate lists and an empty output path. Run guided_infer.py with the matches directory, vH2 weights, query folder and output path using the vision environment. Pass the maps, original candidate lists, inference folder and a new output path to score_guided.py. The optional --full argument takes the vH2 full-view cache.
 
 Use identity_benchmark.py with merged maps, S1/S4 features, main V5 cache, matches directory and a new output path. It compares raw boxes and coordinates, writes per-match replay pages and reports both fixed and introduced disagreements. For a blind trace run blind_review.py with the matches directory, maps and an output HTML path. Only the calibration transforms, rosters and local frame paths enter the page. Mark the floor center, use hidden for actual occlusion and leave unresolved frames blank. Browser storage is local. Export CSV for score_visible_identity.py. The replay review pages show predictions and should stay separate from blind annotation.
+
+## Glendale identity replay
+
+Run the [fragment recovery](results/glendale_fragments.csv) on the merged maps and the synchronized direct candidate cache. The pass searches backward from the next known position following a gap of at least three seconds. It requires at least five isolated same-color boxes, at least 40% support and no more than two seconds between anchors. It checks field obstacles, separation and speed. It leaves the unsupported start of a gap blank. In QM61 this added 33 corner detections and five motion estimates to the map for 4964. These boxes were already counted by the detector. Map availability reached 32,642 of 34,230 scheduled positions. Direct candidate availability stayed at 30,995. A separate two-sided image template experiment returned just 11 matches at a correlation threshold of 0.70 across 1,611 remaining crop queries. We excluded them from both totals.
+
+For team assignment, the solver can now follow a single swapped pair for up to three seconds after corroboration when the tracks meet again. It requires three directed number reads spanning at least one second, continuous positions and a shorter crossing than keeping the same labels at the boundary. This change was developed on QM61. Use a new event to test generalization.
+
+The [identity replay](results/glendale_identity.csv) checks two samples in five folds. Each fold withholds every fifth one-second block of Parallax number reads, including its use in building the appearance gallery. The base maps, detector boxes and visual embeddings remain available. The strict sample requires an unambiguous association within 24 inches. The broader sample selects exact roster reads with the expected alliance and confidence at least 0.98 before inspecting map locations. Duplicate reads of the same team in one frame are excluded. The scorer pairs positions one-to-one within one meter without using team names to choose pairs. Unmatched reads are separate from disagreements. Both samples favor legible numbers. Neither measures accuracy over all visible time.
+
+Of 5,845 strictly associated reads, conflicts fell from 62 to 24. The correction resolved 38 and introduced zero on that sample. Of 5,918 broader reads, disagreements fell from 97 to 55 (0.93% after), with 26 unmatched and 5,837 in agreement. QM57 and QM61 accounted for 33 of the 55 remaining disagreements. All 33,559 original boxes were retained. The fully fitted replays changed 656 team assignments in seven intervals and preserved every position from the fragment pass.
+
+Use fresh output folders. The following commands assume the caches from Parallax fusion. The dashboard uses the versioned results by default. To review another run, supply --results with a directory containing the four matching score tables, including the fragment and identity scores copied from their respective output folders.
+
+```sh
+python fragment_recovery.py "$MERGED" "$DIRECT" "$NEW/fragments"
+python identity_benchmark.py "$NEW/fragments" "$NEW/features" "$NEW/main" "$ROOT/matches" "$NEW/review"
+python blind_review.py "$ROOT/matches" "$NEW/fragments" "$NEW/review/Trace.html"
+python glendale_dashboard.py "$NEW/review"
+```

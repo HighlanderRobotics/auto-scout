@@ -1,0 +1,22 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Glendale tracking review</title>
+<style>
+body{background:#0c1723;color:#eff6ff;font:16px/1.55 system-ui;margin:4rem auto;padding:0 1.2rem;max-width:1040px}
+small{letter-spacing:.12em;color:#7ae8ce}h1{font-size:clamp(30px,5vw,48px);line-height:1.15;margin:.4em 0}
+h2{font-size:21px;margin:1.5em 0 .25em}p{color:#bfd1e2;max-width:85ch;margin:.4em 0 1em}
+section{overflow:auto;border-radius:10px;border:1px solid #355069}table{width:100%;border-collapse:collapse;text-align:right;font-variant-numeric:tabular-nums}
+th,td{padding:.67em 1em;border-bottom:1px solid #25384a;white-space:nowrap}th:first-child{text-align:left}
+thead,tfoot{background:#192c40}thead{color:#c6d7e9;font-size:14px}tfoot{font-weight:bold}
+a{color:#7ae8ce;text-underline-offset:.22em}a:hover{color:white}b{color:white}
+</style>
+<small>2026 GLENDALE &nbsp; / &nbsp; AUTO SCOUT &nbsp; / &nbsp; 5 HZ</small>
+<h1>Robot tracking review</h1>
+<p>Open a match to watch the label changes. For independent scoring, start with <a href="Trace.html">blind tracing</a> before looking at the predictions.</p>
+<section><table><thead><tr><th>Replay</th><th>Map</th><th>Box candidates</th><th>OCR reads</th><th>Disagreements<br>before → after</th><th>No match<br>within 1 m</th><th>Edited<br>intervals</th></tr></thead>
+<tbody>__table__</tbody><tfoot>__foot__</tfoot></table></section>
+<h2>How much of the field could we track?</h2>
+<p>Across __slots__ scheduled robot samples, the map includes <b>__mapped__ positions</b> including estimates. The detectors returned <b>__boxes__ candidates</b> after duplicate screening. Some may still be false positives. Targets are 98% and 93% respectively. QM57 includes all six roster slots despite a possible absence by team 696.</p>
+<h2>How often did team numbers agree?</h2>
+<p>We withheld one second of bumper reads at a time in five folds. Of __reads__ high-confidence reads, <b>__disagree__ (__rate__)</b> disagreed with the closest one-to-one map assignment after relabeling. The table counts unmatched reads separately. Replay edits use all reads, so individual edits may differ from the withheld test.</p>
+<p>A narrower check used __strict__ reads with clear map associations. Conflicts fell from __before__ to __after__ with __fixed__ resolved and __added__ introduced. Both checks favor visible numbers and share detector inputs. The 90% correct and under 1% wrong goals require independent labels across visible time.</p>
+</html>

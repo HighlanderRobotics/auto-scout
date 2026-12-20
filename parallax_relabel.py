@@ -90,7 +90,30 @@ def solve(teams, grid, votes, n):
     return result[::-1]
 
 
-def confirmed(teams, states, votes):
+def crossing_tail(teams, states, grid, supported, corroborated, start, end):
+    """A well-read pair can keep its names until a clear physical reunion."""
+    if grid is None or len(supported)<3 or max(supported)-min(supported)<5:
+        return False
+    last = max(corroborated)
+    if end>=len(states) or end-last>16 or len(set(states[start:end]))!=1:
+        return False
+    pair = [teams[i] for i,j in enumerate(states[last]) if i!=j]
+    if len(pair)!=2:
+        return False
+    for k in range(last,end+1):
+        if any(k not in grid[t] for t in pair):
+            return False
+        if k>last and k<end and any(dist(inches(grid[t][k-1]),inches(grid[t][k]))>60
+                                    for t in pair):
+            return False
+    a,b = (grid[t] for t in pair)
+    def d(i,j):
+        return dist(inches(i[end-1]),inches(j[end]))
+    return (dist(inches(a[end-1]),inches(b[end-1]))<=32 and
+            max(d(a,b),d(b,a))<=36 and d(a,b)+d(b,a)<d(a,a)+d(b,b))
+
+
+def confirmed(teams, states, votes, grid=None):
     """Each contiguous departure needs at least two separate frames of directed reads."""
     start = 0
     while start<len(states):
@@ -113,8 +136,10 @@ def confirmed(teams, states, votes):
                 for i,j in enumerate(states[k]):
                     if i!=j and votes.get((k,teams[j]),(None,None))[1]==teams[i]:
                         corroborated.add(k)
+            tail = crossing_tail(teams,states,grid,supported,corroborated,start,end)
             if (all(min(abs(k-s) for s in supported)<=25 for k in range(start,end))
-                    and all(min(abs(k-s) for s in corroborated)<=10 for k in range(start,end))):
+                    and all(min(abs(k-s) for s in corroborated)<=10 or (tail and k>max(corroborated))
+                            for k in range(start,end))):
                 for k in range(start,end):
                     yield k,states[k]
         start = end
@@ -135,7 +160,7 @@ def relabel(data, votes):
 
     for teams in (data['roster'][:3],data['roster'][3:]):
         states = solve(teams,grid,votes,len(data['frames']))
-        selected = dict(confirmed(teams,states,votes))
+        selected = dict(confirmed(teams,states,votes,grid))
         for _,members in groupby(enumerate(sorted(selected)),lambda item:item[1]-item[0]):
             candidate = {t:dict(result[t]) for t in teams}
             edits = Counter()
@@ -188,7 +213,7 @@ def check(data, votes):
     return result
 
 
-def holdout(data,features,seconds=1):
+def holdout(data,features,seconds=1,*,observe=None):
     from copy import deepcopy
     reference = evidence(data,features)
     total = Counter()
@@ -198,6 +223,8 @@ def holdout(data,features,seconds=1):
         votes = evidence(data,features,hidden)
         copy = deepcopy(data)
         relabel(copy,votes)
+        if observe is not None:
+            observe(copy,hidden)
         total.update(check(copy,{key:value for key,value in reference.items() if hidden(key[0])}))
     return total
 

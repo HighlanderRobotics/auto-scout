@@ -142,3 +142,59 @@ class MergeTests(unittest.TestCase):
         data = RelabelTests.fixture()
         data['tracks'][0]['points'].pop(5)
         self.assertEqual(check(data,{(5,'1'):('1',None)})['new_conflicts'],1)
+
+
+class ReadableTests(unittest.TestCase):
+    def test_select_without_map(self):
+        from identity_benchmark import readable
+        from unittest.mock import patch
+        data = dict(roster=list('123456'),calibration=dict(crop=[100,200]))
+        def item(k,team,side='blue',p=.99):
+            return k,0,(1,2,3,4),side,dict(team=team,read=team,p=p),None
+        with patch('identity_benchmark.guard_for') as guard:
+            guard.return_value.reason.return_value = None
+            guard.return_value.floor.return_value = (80,120)
+            refs = readable(data,[item(1,'1'),item(1,'1'),item(1,'2'),item(2,'3','red'),
+                                  item(2,'4','red',.90),item(3,'5','red')])
+            self.assertEqual(refs,{1:{'2':(80,105)},3:{'5':(80,105)}})
+
+    def test_count_unmatched_and_wrong_only_in_fold(self):
+        from identity_benchmark import crosscheck
+        from unittest.mock import patch
+        refs = {1:{'1':(10,10)},2:{'2':(10,10),'3':(100,150)}}
+        with patch('identity_benchmark.samples',return_value={'1':{2:dict(x=2,y=3)}}):
+            result = crosscheck({},refs,lambda k:k==2)
+            self.assertEqual(result,dict(visible=2,correct=0,wrong=1,missed=1))
+
+
+class FragmentTests(unittest.TestCase):
+    def test_suffix_keeps_unknown_beginning(self):
+        from fragment_recovery import suffix
+        from terrain import L,W
+        grid = {'1':{20:dict(x=100*100/L,y=40*100/W)}}
+        r = dict(pos=(100,40),score=.9,side='blue')
+        rows = [[] for _ in range(21)]
+        for k in (14,15,16,18,19):
+            rows[k].append(r)
+        found = suffix(grid,'1','blue',rows,list(range(20)))
+        self.assertEqual(sorted(found),list(range(14,20)))
+        self.assertIsNone(found[17][1])
+        rows[16].append(r)
+        self.assertFalse(suffix(grid,'1','blue',rows,list(range(20))))
+
+    def test_occupied_bridge_rejected(self):
+        from fragment_recovery import bridge
+        from terrain import L,W
+        grid = {'2':{2:dict(x=100*100/L,y=40*100/W)}}
+        self.assertIsNone(bridge(grid,'1',1,3,(80,40),(120,40)))
+
+    def test_tail_requires_reunion(self):
+        from parallax_relabel import crossing_tail, IDENTITY
+        states = [(1,0,2)]*19+[IDENTITY]
+        grid = {t:{i:dict(x=x,y=30) for i in range(20)} for t,x in [('1',10),('2',14)]}
+        args = (list('123'),states,grid,{0,4,8},{0,4,8},0,19)
+        self.assertFalse(crossing_tail(*args))
+        grid['1'][19],grid['2'][19] = grid['2'][19],grid['1'][19]
+        self.assertTrue(crossing_tail(*args))
+        del grid['1'][15]
+        self.assertFalse(crossing_tail(*args))
