@@ -10,27 +10,16 @@ from benchmark_crabbots import MATCHES
 from coverage_recovery import observations, direct
 from evaluate_coverage_recovery import read_extra
 from score_crabbots import visible_hits
+from parallax_audit import pair_indices
+from supported_detections import weak_rows, supported
 
 
 def proposals(rows):
     """Attach an overlapping bumper to at most one robot, in crop pixels."""
-    robots = [r for r in rows if r[5] == 1 and r[4] >= .1]
-    bumpers = [r for r in rows if r[5] in (3, 4) and r[4] >= .2]
-    pairs = []
-    for i,(a,b,c,d,score,_) in enumerate(robots):
-        for j,(x,y,u,v,s,cls) in enumerate(bumpers):
-            area = (u-x)*(v-y)
-            if area <= 0 or not b+.35*(d-b) < (y+v)/2 <= d+5:
-                continue
-            overlap = max(0,min(c,u)-max(a,x))*max(0,min(d+5,v)-max(b,y))/area
-            if overlap >= .6:
-                pairs.append((overlap*s*score,i,j))
-    sides, used = {}, set()
-    for _,i,j in sorted(pairs, reverse=True):
-        if i not in sides and j not in used:
-            used.add(j)
-            sides[i] = 'blue' if bumpers[j][5] == 3 else 'red'
-    return [(r[:4],r[4],sides.get(i),'parallax') for i,r in enumerate(robots)]
+    links = pair_indices(rows)
+    return [(r[:4],r[4],('blue' if rows[links[i]][5]==3 else 'red')
+             if i in links else None,'parallax')
+            for i,r in enumerate(rows) if r[5]==1 and r[4]>=.1]
 
 
 def marks(q):
@@ -56,19 +45,27 @@ def compare(root, dense, folder, q, partial=False):
     data['frames'] = data['frames'][:n]
     px = {k:proposals(r) for k,r in raw.items()}
     empty = [dict(frame,detections=[]) for frame in tracks]
+    weak = weak_rows(data,extra)
     for name,track,aux,det in [('baseline',tracks,extra,None),
                                ('v5',empty,None,px),('combined',tracks,extra,px)]:
         boxes = list(observations(data,track,aux,evidence,additional=det))
         chosen = [direct(boxes,k) for k in range(n)]
-        counts = Counter(map(len,chosen))
-        result = dict(qm=q,model=name,slots=6*n,direct=sum(map(len,chosen)),six=counts[6],
-                      visible=0,hits=0,reviewed=0)
-        for k,points in marks(q):
-            if k<n:
-                result['visible'] += len(points)
-                result['hits'] += visible_hits(points,chosen[k])
-                result['reviewed'] += len(chosen[k])
-        yield result
+        yield summarize(q,name,chosen)
+        if name != 'v5':
+            yield summarize(q,name+'_temporal',supported(boxes,weak))
+
+
+def summarize(q,name,chosen):
+    n = len(chosen)
+    counts = Counter(map(len,chosen))
+    result = dict(qm=q,model=name,slots=6*n,direct=sum(map(len,chosen)),six=counts[6],
+                  visible=0,hits=0,reviewed=0)
+    for k,points in marks(q):
+        if k<n:
+            result['visible'] += len(points)
+            result['hits'] += visible_hits(points,chosen[k])
+            result['reviewed'] += len(chosen[k])
+    return result
 
 
 if __name__ == '__main__':

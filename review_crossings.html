@@ -1,0 +1,46 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Glendale • Identity review</title>
+<style>
+body{margin:2rem auto;padding:0 1rem;max-width:1240px;background:#0d1927;color:#e7f0fa;font:16px/1.5 system-ui}
+h1{font-size:clamp(24px,3vw,36px);margin:0}p,small{color:#aac2d6}nav,section{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+button{background:#203852;color:#d4eeff;border:1px solid #42607a;border-radius:7px;padding:.6em 1em;cursor:pointer;font:inherit}
+button:hover,button:focus-visible{border-color:#79ddee}img{width:100%;margin:14px 0;aspect-ratio:16/9;object-fit:contain;background:#060c13}
+input{flex:1;accent-color:#78eac3;min-width:120px}output{font-variant-numeric:tabular-nums}
+#changes{margin-top:1rem;min-height:3rem}strong{color:#78eac3;font-size:19px}article{border-left:3px solid #78eac3;padding:4px 16px;background:#172b40}
+</style>
+<small id="label"></small><h1>Review identity changes</h1>
+<p>Choose a crossing to open the original video frames. Arrow keys step by 0.2 seconds. Green labels are estimates. Both maps use the same positions.</p>
+<nav id="groups"></nav>
+<img alt="Original Glendale match frame" id="frame">
+<section><button id="prev">←</button><button id="play">Play</button><button id="next">→</button>
+<input type="range" aria-label="Replay frame" id="slider" min="0" step="1"><output id="clock"></output></section>
+<section id="changes"></section>
+<p>Field coordinates are percentages from the blue wall and the far sideline. The replay uses local JPEGs from the original archive.</p>
+<script>
+const data=__DATA__, el=id=>document.getElementById(id), slider=el('slider');
+el('label').textContent=data.match+'  /  5 FPS'; slider.max=data.frames.length-1;
+let timer;
+function show(k){
+ k=Math.max(0,Math.min(data.frames.length-1,k));slider.value=k;
+ const [t,rows]=data.frames[k];
+ el('frame').src=data.url+'/f_'+String(k).padStart(4,'0')+'.jpg';
+ el('clock').textContent=t.toFixed(1)+' s · frame '+k;
+ el('changes').replaceChildren();
+ if(!rows.length)el('changes').textContent='No label change on this frame.';
+ for(const [from,to,x,y] of rows){
+  const box=document.createElement('article'),label=document.createElement('strong');
+  label.textContent=to;box.append(from+' → ',label,' · '+x+'%, '+y+'%');el('changes').append(box)
+ }
+}
+function stop(){clearInterval(timer);timer=null;el('play').textContent='Play'}
+function step(delta){stop();show(Number(slider.value)+delta)}
+for(const [a,b] of data.groups){
+ const btn=document.createElement('button');btn.textContent=data.frames[a][0]+'–'+data.frames[b][0]+' s';
+ btn.onclick=()=>{stop();show(a)};el('groups').append(btn)
+}
+slider.oninput=()=>step(0);el('prev').onclick=()=>step(-1);el('next').onclick=()=>step(1);
+document.onkeydown=e=>{if(['ArrowRight','ArrowLeft'].includes(e.key)){e.preventDefault();step(e.key==='ArrowRight'?1:-1)}};
+el('play').onclick=()=>{if(timer)return stop();el('play').textContent='Pause';
+ timer=setInterval(()=>{if(slider.value===slider.max)return stop();show(+slider.value+1)},200)};
+show(data.groups[0]?.[0]??0);
+</script></html>

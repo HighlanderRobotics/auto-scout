@@ -35,14 +35,23 @@ def load_corner(path):
 
 
 def run(args):
+    import torch
+    torch.set_num_threads(1)
+    cv2.setNumThreads(1)
     model = load_corner(args.weights)
+    print('Corner model loaded', flush=True)
     for q in args.matches:
         folder = args.root/f'matches/2026cagle_qm{q}/frames'
         out = args.out/str(q)
         out.mkdir(parents=True,exist_ok=True)
+        manifest = out/'manifest.json'
+        meta = dict(folder=str(folder.resolve()), size=640, crop=[720,1080,960])
+        if manifest.exists() and json.loads(manifest.read_text()) != meta:
+            raise ValueError('Incompatible corner cache')
+        manifest.write_text(json.dumps(meta))
         start = perf_counter()
-        for lo in range(0,815,8):
-            keys = list(range(lo,min(lo+8,815)))
+        for lo in range(0,args.frames,8):
+            keys = list(range(lo,min(lo+8,args.frames)))
             dest = out/f'{lo:04d}.json'
             if dest.exists():
                 if list(map(int,json.loads(dest.read_text()))) != keys:
@@ -62,7 +71,7 @@ def run(args):
             temp = dest.with_suffix('.tmp')
             temp.write_text(json.dumps(rows))
             temp.replace(dest)
-            print(q,keys[-1]+1,815,round(perf_counter()-start,2),flush=True)
+            print(q,keys[-1]+1,args.frames,round(perf_counter()-start,2),flush=True)
 
 
 if __name__ == '__main__':
@@ -70,5 +79,6 @@ if __name__ == '__main__':
     for key in ('root','weights','out'):
         p.add_argument(key,type=Path)
     p.add_argument('--matches',nargs='+',type=int,required=True)
+    p.add_argument('--frames',type=int,default=815)
     p.add_argument('--device',default='mps')
     run(p.parse_args())

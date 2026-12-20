@@ -1,0 +1,41 @@
+"""Local video review of changed assignments, without exposing raw footage in the repo."""
+import argparse
+import json
+from pathlib import Path
+from itertools import groupby
+from coverage_recovery import samples
+
+
+def build(original, revised, folder, output):
+    old,new = samples(original),samples(revised)
+    teams = original['roster']
+    frames = []
+    for k,frame in enumerate(original['frames']):
+        assert sorted((p[k]['x'],p[k]['y']) for p in old.values() if k in p)==sorted(
+            (p[k]['x'],p[k]['y']) for p in new.values() if k in p)
+        changed = []
+        for t in teams:
+            p = new[t].get(k)
+            if p and p.get('method')=='parallax_relabel':
+                changed.append([p['original_team'],t,round(p['x'],2),round(p['y'],2)])
+        frames.append([frame['t'],changed])
+    groups = []
+    for _,members in groupby(enumerate(k for k,(_,rows) in enumerate(frames) if rows),
+                            key=lambda row:row[1]-row[0]):
+        keys = [k for _,k in members]
+        groups.append([keys[0],keys[-1]])
+    assert all((folder/f'f_{k:04d}.jpg').is_file() for k in range(len(frames)))
+    template = Path(__file__).with_name('review_crossings.html').read_text()
+    data = dict(frames=frames,groups=groups,url=folder.resolve().as_uri(),match=folder.parent.name)
+    output.parent.mkdir(exist_ok=True,parents=True)
+    output.write_text(template.replace('__DATA__',json.dumps(data).replace('<','\\u003c')))
+    return groups
+
+
+if __name__ == '__main__':
+    p = argparse.ArgumentParser()
+    for key in ('original','revised','folder','output'):
+        p.add_argument(key,type=Path)
+    args = p.parse_args()
+    print(build(json.loads(args.original.read_text()),json.loads(args.revised.read_text()),
+                args.folder,args.output))

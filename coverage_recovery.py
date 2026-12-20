@@ -52,10 +52,10 @@ def direct(rows,k):
     # weak boxes, but they never supply coordinates for an absent detection.
     selected=[]
     for r in rows[k]:
-        if r['score']<.3 and not r['confirmed']:
+        if r['score']<.3 and not r['confirmed'] and not r.get('temporal_support'):
             if r['score']<.16 or not r['side']:
                 continue
-            if not all(0<=i<len(rows) and any(b['side']==r['side'] and
+            if not all(0<=i<len(rows) and any(not b.get('supplement') and b['side']==r['side'] and
                        dist(b['pos'],r['pos'])<37 and b['score']>=.2 for b in rows[i])
                        for i in (k-1,k+1)):
                 continue
