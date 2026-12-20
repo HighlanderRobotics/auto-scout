@@ -46,8 +46,31 @@ def row(r, label):
 <td>{r['unmatched']}</td><td>{r['intervals']}</td></tr>"""
 
 
-def build(results, folder):
+def visual_comparison(results, rows):
+    baseline = read(results/'glendale_identity_5s.csv')
+    visual = read(results/'glendale_visual_1s.csv')
+    stress = read(results/'glendale_visual_5s.csv')
+    probe = read(results/'glendale_appearance_probe.csv')
+    for r in rows:
+        q = r['qm']
+        a,b,c,p = baseline[q],visual[q],stress[q],probe[q]
+        for sample in (a,b,c):
+            if (any(sample[key]!=r[key] for key in ('source_boxes','readable','unmatched',
+                                                   'wrong_before','checked','before'))
+                or sample['after']!=sample['before']-sample['fixed']+sample['introduced']
+                or sample['agreed']+sample['wrong_after']+sample['unmatched']!=r['readable']):
+                raise ValueError(f'Unpaired experiment in QM{q}')
+        if p['agree']+p['disagree']+p['abstain']!=r['readable']:
+            raise ValueError(f'Inconsistent appearance coverage in QM{q}')
+        r.update(b,old_short=r['wrong_after'],old_long=a['wrong_after'],
+                 new_long=c['wrong_after'],visual_agree=p['agree'],
+                 visual_disagree=p['disagree'],abstain=p['abstain'])
+
+
+def build(results, folder, visual=False):
     rows = list(combine(results))
+    if visual:
+        visual_comparison(results,rows)
     total = Counter()
     lines = []
     for r in rows:
@@ -66,6 +89,11 @@ def build(results, folder):
                   rate=f"{t['wrong_after']/t['readable']:.2%}",
                   strict=f"{t['checked']:,}",before=t['before'],after=t['after'],
                   fixed=t['fixed'],added=t['introduced'])
+    values['comparison'] = ''
+    if visual:
+        values['comparison'] = f"""<h2>What happens when numbers disappear?</h2>
+<p>Adding repeated appearance matches changed disagreements from {t['old_short']} to {t['wrong_after']} for one-second gaps and from {t['old_long']} to {t['new_long']} for five-second gaps. Both tests withheld the same {t['readable']:,} reads in different groups. The table above uses the one-second test.</p>
+<p>On its own, the appearance model agreed with {t['visual_agree']:,} readings, disagreed with {t['visual_disagree']} and abstained on {t['abstain']:,}. The camera still saw the robots. These tests hide OCR results only.</p>"""
     for k,v in values.items():
         template = template.replace('__'+k+'__',str(v))
     (folder/'index.html').write_text(template)
@@ -75,5 +103,6 @@ if __name__=='__main__':
     p = argparse.ArgumentParser()
     p.add_argument('folder',type=Path)
     p.add_argument('--results',type=Path,default=Path(__file__).with_name('results'))
+    p.add_argument('--visual',action='store_true')
     args = p.parse_args()
-    build(args.results,args.folder)
+    build(args.results,args.folder,args.visual)

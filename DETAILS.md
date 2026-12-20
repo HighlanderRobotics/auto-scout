@@ -2262,6 +2262,7 @@ Everything in a Lovat report is built from three inputs:
 
 | Run | Model | Changes | Correct names | Boxes in the right place | Cost per frame | Cost per match (840 frames) |
 |---|---|---|---|---|---|---|
+| [Appearance during OCR gaps](#appearance-during-ocr-gaps) | Repeated gallery matches and disagreement veto | Seven Glendale matches | 33,559 source boxes and all mapped positions retained | 43 disagreements in 5,918 reads at one second and 50 at five seconds | $0 API | Offline five-fold evaluation |
 | [Hidden start estimates](#hidden-start-estimates) | Estimate a far trench start after a delayed exit | Seven Glendale matches | 128 low-confidence estimates in QM38, unchanged source boxes and identity scores | 95.73% map including estimates, 91.03% candidates | $0 API | Offline replay |
 | [Far lane sightings](#far-lane-sightings) | Pair corner robot boxes with bumper stripes | Seven Glendale matches | 163 extra candidates, 33,559 original boxes preserved | 91.03% candidates, 95.36% map | $0 API | About 1.5 s for all seven from cache including controls |
 | [Glendale identity replay](#glendale-identity-replay) | Recover isolated track fragments and check crossings | Seven Glendale matches | 33,559 original boxes unchanged, 97 to 55 disagreements with 5,918 withheld reads | 95.36% map, 90.55% candidates | $0 API | Offline replay, QM69 identity features took 257 s on the test Mac |
@@ -2787,3 +2788,24 @@ The optional [opening pass](results/glendale_hidden_start.csv) assumes that one 
 Only QM38 team 9772 qualified. The first 25.6 seconds are explicitly tagged hidden_start and low confidence. The maximum fraction of changed pixels in the sampled strips was 7.2% before emergence and 38.5% in the exit strip afterward. These 128 estimated positions raised the map total from 32,642 to 32,770 of 34,230. They provide no additional direct detections. QM57 team 696 has no supported exit and receives no new positions. Use the original fragment maps to omit the assumption. The dashboard expects the starts score table under glendale_hidden_start.csv.
 
 The [masked opening check](results/glendale_hidden_controls.csv) removes earlier positions from other tracks, omits detector vetoes and tests the first eligible exit for each team. Only two other tracks fit. The motion and collision checks rejected QM61 team 4964. In QM57 team 8533, 64 of 67 withheld detector or camera positions were within one meter, with a median distance of 28.76 inches. These machine references are correlated within one track. They cannot establish actual opening accuracy or visible identity accuracy.
+
+## Appearance during OCR gaps
+
+The optional visual mode lets repeated appearance matches support a crossing when no new number is legible. It compares each crop to confirmed same-match references from more than five seconds away. A crop needs similarity of at least 0.78 and a lead of 0.22 over the next team, or similarity of 0.68 with a lead of 0.30. Four compatible observations in a nine-frame window are required. Contradictory number reads can veto support. The solver rejects an entire edit when consecutive appearance matches support keeping a robot's original name. Visual votes never enter the reference counts.
+
+The [appearance check](results/glendale_appearance_probe.csv) uses five folds that hide every fifth five-second block of Parallax bumper results before building the gallery. Of 5,918 readable samples, 4,502 matched the hidden read, zero contradicted it and 1,416 received no visual prediction. This experiment uses the robot crops and same-match roster. Legible numbers can still appear in the crops. The tracking comparison also retains the base maps and their existing identity information. It measures the effect of withholding this particular reader's output, without simulating a camera outage.
+
+The [one-second visual replay](results/glendale_visual_1s.csv) reduced disagreements from 55 to 43. Both versions left 26 readings unmatched. The fully fitted output relabeled 739 positions in nine intervals without changing coordinates.
+
+In the [five-second baseline](results/glendale_identity_5s.csv), 90 reads disagreed with the map. [Repeated appearance support](results/glendale_visual_5s.csv) reduced this to 50. A trial without the consecutive-frame veto introduced a new strict conflict at QM69 frame 386. The final rule introduced none on the strictly associated subset. The thresholds were tuned on these matches, so these are development results. Use an independent event and blind traces to estimate accuracy across visible time.
+
+Run the following after the hidden start pass, using a fresh output folder for each benchmark. Copy each scores.csv to its corresponding filename in the results directory. The five-second baseline omits --visual. The one-second baseline is the original identity replay. The visual dashboard expects all four score tables and the appearance check alongside the existing detection and map results.
+
+```sh
+python appearance_probe.py "$NEW/starts" "$NEW/features" "$NEW/main" "$NEW/probe.csv"
+python identity_benchmark.py "$NEW/starts" "$NEW/features" "$NEW/main" "$ROOT/matches" "$NEW/long" --seconds 5
+python identity_benchmark.py "$NEW/starts" "$NEW/features" "$NEW/main" "$ROOT/matches" "$NEW/long_visual" --visual --seconds 5 --lanes "$NEW/lanes"
+python identity_benchmark.py "$NEW/starts" "$NEW/features" "$NEW/main" "$ROOT/matches" "$NEW/short_visual" --visual --seconds 1 --lanes "$NEW/lanes"
+python blind_review.py "$ROOT/matches" "$NEW/starts" "$NEW/short_visual/Trace.html"
+python glendale_dashboard.py "$NEW/short_visual" --visual
+```

@@ -47,7 +47,7 @@ def crosscheck(data, refs, include):
     return total
 
 
-def evaluate(maps, features, detections, matches, out, q, lanes=None):
+def evaluate(maps, features, detections, matches, out, q, lanes=None, seconds=1, visual=False):
     original=json.loads((maps/f'{q}.json').read_text())
     data=deepcopy(original)
     items=list(load_features(features/str(q),detections/str(q)))
@@ -56,12 +56,12 @@ def evaluate(maps, features, detections, matches, out, q, lanes=None):
     after=Counter()
     def observe(revised,hidden):
         after.update(crosscheck(revised,refs,hidden))
-    held=holdout(data,items,observe=observe)
+    held=holdout(data,items,seconds=seconds,observe=observe,visual=visual)
     assert after['visible']==before['visible']==sum(map(len,refs.values()))
     assert after['missed']==before['missed']
     assert held['old_conflicts']-held['fixed']+held['introduced']==held['new_conflicts']
     votes=evidence(data,items)
-    relabel(data,votes)
+    relabel(data,evidence(data,items,visual=True) if visual else votes,visual=visual)
     fitted=check(data,votes)
     assert held['checked']==fitted['checked']
     raw=compare_local(snapshot(original),snapshot(data))
@@ -84,12 +84,14 @@ if __name__=='__main__':
     for key in ('maps','features','detections','matches','out'):
         p.add_argument(key,type=Path)
     p.add_argument('--lanes',type=Path)
+    p.add_argument('--visual',action='store_true')
+    p.add_argument('--seconds',type=int,choices=(1,5,10),default=1)
     p.add_argument('--only',nargs='+',type=int,default=MATCHES)
     args=p.parse_args()
     args.out.mkdir(parents=True)
     with (args.out/'scores.csv').open('x') as f:
         for index,q in enumerate(args.only):
-            row=evaluate(args.maps,args.features,args.detections,args.matches,args.out,q,args.lanes)
+            row=evaluate(args.maps,args.features,args.detections,args.matches,args.out,q,args.lanes,args.seconds,args.visual)
             if index==0:
                 writer=csv.DictWriter(f,row,lineterminator='\n')
                 writer.writeheader()

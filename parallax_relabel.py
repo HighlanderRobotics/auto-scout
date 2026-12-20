@@ -14,8 +14,17 @@ STATES = tuple(permutations(range(3)))
 IDENTITY = STATES[0]
 
 
-def evidence(data, features, withheld=None):
-    """Return unambiguous roster reads and secondary visual evidence for map slots."""
+def distinctive(ranked):
+    """A distinctive crop needs both absolute similarity and a lead over runner-up."""
+    if not ranked or len(ranked)<2:
+        return False
+    similarity = ranked[0][1]
+    margin = similarity-ranked[1][1]
+    return (similarity>=.78 and margin>=.22) or (similarity>=.68 and margin>=.30)
+
+
+def evidence(data, features, withheld=None, *, visual=False):
+    """Return solver votes. Only the default reads-only mode can supply check labels."""
     grid,guard = samples(data),guard_for(data)
     x,y = data['calibration']['crop'][:2]
     bank,rows = defaultdict(list), defaultdict(list)
@@ -42,6 +51,7 @@ def evidence(data, features, withheld=None):
                 continue
         rows[k,slot].append((digits,v,pool))
     votes = {}
+    strong = {}
     for key,items in rows.items():
         if len(items)!=1:
             continue
@@ -51,7 +61,27 @@ def evidence(data, features, withheld=None):
         if ranked and ranked[0][1]>.65 and ranked[0][1]-ranked[1][1]>.15:
             appearance = ranked[0][0]
         votes[key] = digits,appearance
-    return votes
+        if visual and appearance and distinctive(ranked):
+            strong[key] = appearance
+    return corroborate(votes,strong) if visual else votes
+
+
+def corroborate(votes,strong):
+    """A track needs repeated, unopposed matches to the same distant gallery."""
+    result = votes.copy()
+    for (k,slot),team in strong.items():
+        if team==slot or votes[k,slot][0]:
+            continue
+        window = range(k-4,k+5)
+        matches = [j for j in window if strong.get((j,slot))==team]
+        if len(matches)<4 or matches[-1]-matches[0]<3:
+            continue
+        if any(votes.get((j,slot),(None,None))[0] not in (None,team)
+               or strong.get((j,slot)) not in (None,team)
+               or votes.get((j,team),(None,None))[0]==team for j in window):
+            continue
+        result[k,slot] = team,team
+    return result
 
 
 def solve(teams, grid, votes, n):
@@ -145,7 +175,25 @@ def confirmed(teams, states, votes, grid=None):
         start = end
 
 
-def relabel(data, votes):
+def disputed(teams,selected,keys,votes):
+    """Reject an edit if two consecutive observations support keeping a name."""
+    previous = set()
+    for k in keys:
+        keep = set()
+        for i,j in enumerate(selected[k]):
+            if i==j:
+                continue
+            slot = teams[j]
+            primary,appearance = votes.get((k,slot),(None,None))
+            if appearance==slot and primary in (None,slot):
+                keep.add(slot)
+        if previous & keep:
+            return True
+        previous = keep
+    return False
+
+
+def relabel(data, votes, *, visual=False):
     if data['fps']!=5 or 'parallax_relabel' in data['summary']:
         return
     grid = samples(data)
@@ -162,6 +210,9 @@ def relabel(data, votes):
         states = solve(teams,grid,votes,len(data['frames']))
         selected = dict(confirmed(teams,states,votes,grid))
         for _,members in groupby(enumerate(sorted(selected)),lambda item:item[1]-item[0]):
+            members = list(members)
+            if visual and disputed(teams,selected,[k for _,k in members],votes):
+                continue
             candidate = {t:dict(result[t]) for t in teams}
             edits = Counter()
             for _,k in members:
@@ -213,16 +264,16 @@ def check(data, votes):
     return result
 
 
-def holdout(data,features,seconds=1,*,observe=None):
+def holdout(data,features,seconds=1,*,observe=None,visual=False):
     from copy import deepcopy
     reference = evidence(data,features)
     total = Counter()
     for fold in range(5):
         def hidden(k):
             return k//(seconds*5)%5 == fold
-        votes = evidence(data,features,hidden)
+        votes = evidence(data,features,hidden,visual=visual)
         copy = deepcopy(data)
-        relabel(copy,votes)
+        relabel(copy,votes,visual=visual)
         if observe is not None:
             observe(copy,hidden)
         total.update(check(copy,{key:value for key,value in reference.items() if hidden(key[0])}))
