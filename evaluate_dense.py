@@ -34,7 +34,7 @@ def measure(data, primary, combined, q):
     return counts
 
 
-def replay(root, dense, selected, gallery, out, q, skip_complete=False, unfiltered=False, lane_frames=None, refine=False, parallax=None, temporal=False, corners=None):
+def replay(root, dense, selected, gallery, out, q, skip_complete=False, unfiltered=False, lane_frames=None, refine=False, parallax=None, temporal=False, corners=None, save_direct=False):
     key=f'2026cagle_qm{q}_retry2'
     ids=root/f'{key}_ids'
     tracks=json.loads((ids/'tracklets.json').read_text())['frames']
@@ -73,6 +73,11 @@ def replay(root, dense, selected, gallery, out, q, skip_complete=False, unfilter
             raise ValueError('Missing corner frames')
         reports = fuse_corners(data,combined,corner_data)
         data['summary']['corner_fits'] = reports
+    if save_direct:
+        direct_folder = out/'direct'
+        direct_folder.mkdir(exist_ok=True)
+        (direct_folder/f'{q}.json').write_text(json.dumps(
+            [direct(combined,k) for k in range(len(combined))]))
     counts=measure(data,primary,combined,q)
     if temporal:
         counts['weak_supported'] = weak
@@ -129,6 +134,7 @@ if __name__=='__main__':
     p.add_argument("--parallax",type=Path)
     p.add_argument("--temporal",action="store_true")
     p.add_argument("--corners",type=Path)
+    p.add_argument("--save-direct",action="store_true")
     p.add_argument("--unfiltered",action="store_true",help="Measure the effect of static clutter screening")
     p.add_argument("--skip-complete",action="store_true")
     p.add_argument('--matches',nargs='+',type=int,default=MATCHES)
@@ -136,7 +142,7 @@ if __name__=='__main__':
     args.out.mkdir(parents=True)
     with (args.out/'dense.csv').open('x') as f:
         for i,q in enumerate(args.matches):
-            row=replay(args.root,args.dense,args.selected,args.gallery,args.out,q,args.skip_complete,args.unfiltered,args.lane_frames,args.refine,args.parallax,args.temporal,args.corners)
+            row=replay(args.root,args.dense,args.selected,args.gallery,args.out,q,args.skip_complete,args.unfiltered,args.lane_frames,args.refine,args.parallax,args.temporal,args.corners,args.save_direct)
             if not i:
                 writer=csv.DictWriter(f,row.keys(),lineterminator='\n')
                 writer.writeheader()

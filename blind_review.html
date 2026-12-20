@@ -1,0 +1,74 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Glendale · Independent trace</title>
+<style>
+body{background:#0e1928;color:#e8f1fc;font:15px/1.45 system-ui;max-width:1400px;margin:auto;padding:16px}h1{margin:0;font-size:24px}
+nav,header,footer{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:9px 0}
+button,select{color:#e9f1ff;background:#213750;border:1px solid #50748e;border-radius:6px;font:inherit;padding:6px 11px}
+button:hover{border-color:#81e3dc;cursor:pointer}input[type=range]{flex:1;min-width:130px}output{font-variant-numeric:tabular-nums}
+main{display:grid;grid-template-columns:minmax(0,3fr) minmax(270px,1fr);gap:16px}img,canvas{width:100%;cursor:crosshair}canvas{background:#122d39}p,small{color:#bccfe0}
+strong{color:#71eac5}#status{color:#ffd074}aside{background:#16273b;padding:14px;border-radius:10px} @media(max-width:850px){main{display:block}}
+</style>
+<header><h1>Glendale 2026 · Independent trace</h1><select id="match" aria-label="Match"></select><select id="team" aria-label="Team"></select><strong id="progress"></strong></header>
+<main><div><img id="photo" alt="Raw broadcast frame">
+<nav><button id="back">←</button><input id="slider" aria-label="Frame" type="range" min="0" max="814"><button id="next">→</button><output id="time"></output></nav></div>
+<aside><strong id="current"></strong><p>Click the center of the robot’s ground footprint in the upper camera or mark the field directly below. Blue is on the left. The top edge is the far sideline.</p>
+<canvas width="650" height="318" id="field"></canvas>
+<nav><button id="hidden">Hidden (H)</button><button id="absent">Absent</button><button id="undo">Clear (X)</button></nav>
+<p>Mark hidden only if no view shows the robot. Reserve absent for a confirmed no-show. Leave uncertain frames blank. Use arrow keys to step and Shift with arrows to jump a second.</p>
+<nav><button id="blank">Next blank</button><button id="export">Save CSV</button></nav>
+<p id="status" role="status"></p><small>Labels stay in this browser. Save CSV to keep a separate copy. The scorer requires every roster slot.</small></aside></main>
+<script>
+const dataset=__MATCHES__, $=id=>document.getElementById(id), all=Object.keys(dataset.matches), M=$('match'), T=$('team'), S=$('slider');
+const storage='glendale-independent-v1/', cache={}, grid=$('field'), ctx=grid.getContext('2d');
+let k=0;
+function group(){return dataset.matches[M.value]}
+function key(){return M.value+'/'+T.value}
+function labels(id=key()){return cache[id]??=JSON.parse(localStorage.getItem(storage+id)||'{}')}
+function draw(){
+ const point=labels()[k];ctx.clearRect(0,0,650,318);ctx.strokeStyle='#6888a0';
+ for(const x of [161,325,489])ctx.strokeRect(x,0,1,318);
+ for(const x of [135,468])ctx.strokeRect(x,135,47,47);
+ if(point?.[0]==='visible'){ctx.fillStyle='#71eac5';ctx.beginPath();ctx.arc(point[1]*650/dataset.length,point[2]*318/dataset.width,9,0,Math.PI*2);ctx.fill()}
+ $('current').textContent=T.value+' · '+(point?.[0]||'Unmarked');
+ $('progress').textContent=Object.keys(labels()).length+' / 815 frames';
+}
+function show(i){
+ k=Math.min(814,Math.max(i,0));S.value=k;$('time').textContent=(k/5).toFixed(1)+' s · '+k;
+ $('photo').src=group().folder+'/f_'+String(k).padStart(4,'0')+'.jpg';draw()
+}
+function record(value){
+ if(value)labels()[k]=value;else delete labels()[k];
+ try{localStorage.setItem(storage+key(),JSON.stringify(labels()))}catch{$('status').textContent='Could not save locally. Save CSV before leaving.'}
+ draw()
+}
+function mark(x,y){
+ if(!(x>=0&&y>=0&&x<=dataset.length&&y<=dataset.width)){$('status').textContent='Outside the field. Try a field click.';return}
+ $('status').textContent='';record(['visible',x.toFixed(2),y.toFixed(2)])
+}
+function point(e){let b=e.currentTarget.getBoundingClientRect();return [(e.clientX-b.left)/b.width,(e.clientY-b.top)/b.height]}
+grid.onclick=e=>{let [u,v]=point(e);mark(u*dataset.length,v*dataset.width)};
+$('photo').onclick=e=>{
+ if(!$('photo').complete||!$('photo').naturalWidth)return;
+ let [x,y]=point(e);x*=1920;y*=1080;
+ if(y>=720){$('status').textContent='For corner views, click the field diagram.';return}
+ const [a,b,c,d,f,g,h,i,j]=group().transforms[k],den=h*x+i*y+j;
+ mark(dataset.length*(a*x+b*y+c)/den/100,dataset.width*(d*x+f*y+g)/den/100)
+};
+function switchMatch(){T.replaceChildren();group().teams.forEach((t,i)=>T.add(new Option((i<3?'Blue ':'Red ')+t,t)));show(0)}
+all.forEach(q=>M.add(new Option('QM'+q,q)));M.onchange=switchMatch;T.onchange=()=>show(0);S.oninput=()=>show(+S.value);
+$('hidden').onclick=()=>record(['hidden','','']);$('absent').onclick=()=>record(['absent','','']);$('undo').onclick=()=>record(null);
+$('blank').onclick=()=>{for(let d=1;d<=815;d++){let i=(k+d)%815;if(!labels()[i])return show(i)}};
+$('back').onclick=()=>show(k-1);$('next').onclick=()=>show(k+1);
+document.onkeydown=e=>{
+ if(e.target.tagName==='SELECT'||e.metaKey||e.ctrlKey)return;
+ if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();show(k+(e.shiftKey?5:1)*(e.key==='ArrowRight'?1:-1))}
+ if(e.key==='h')$('hidden').click();if(e.key==='x')record(null)
+};
+$('export').onclick=()=>{
+ let lines=['qm,frame,team,status,x_in,y_in'];
+ for(const q of all)for(const t of dataset.matches[q].teams)for(const [i,p] of Object.entries(labels(q+'/'+t)))lines.push([q,i,t,...p].join(','));
+ const link=document.createElement('a');link.href=URL.createObjectURL(new Blob([lines.join('\n')+'\n'],{type:'text/csv'}));link.download='glendale-traces.csv';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),2000);
+ $('status').textContent=(lines.length-1)+' of 34,230 exported.'
+};
+switchMatch();
+</script></html>

@@ -181,7 +181,10 @@ def check(data, votes):
         result['old_conflicts'] += digit!=t
         slot = after[digit].get(k,{})
         label = slot['original_team'] if slot.get('method')=='parallax_relabel' else digit
-        result["new_conflicts"] += not slot or label!=t
+        conflict = not slot or label!=t
+        result["new_conflicts"] += conflict
+        result["fixed"] += digit!=t and not conflict
+        result["introduced"] += digit==t and conflict
     return result
 
 
