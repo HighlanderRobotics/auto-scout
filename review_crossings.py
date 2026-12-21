@@ -16,9 +16,10 @@ def build(original, revised, folder, output, lanes=None, extra=None, candidates=
         changed = []
         for t in teams:
             p = new[t].get(k)
-            if (p and p.get('method') in ('parallax_relabel','corner_relabel')
+            if (p and p.get('method') in ('parallax_relabel','corner_relabel','event_gallery')
                     and p!=old[t].get(k)):
-                changed.append([p['original_team'],t,round(p['x'],2),round(p['y'],2)])
+                changed.append([p['original_team'],t,round(p['x'],2),round(p['y'],2),
+                                bool(p.get('by_exclusion'))])
         frames.append([frame['t'],changed])
     groups = []
     for _,members in groupby(enumerate(k for k,(_,rows) in enumerate(frames) if rows),
@@ -38,7 +39,8 @@ def build(original, revised, folder, output, lanes=None, extra=None, candidates=
                 if p.get('method') not in ('corner_motion','corner_track','narrow_motion','narrow_camera'):
                     raise ValueError('Unknown corner estimate')
                 supplemental.setdefault(k,[]).append(dict(team=t,box=p.get('box'),number=p.get('number'),
-                    xy=[round(p['x'],2),round(p['y'],2)]))
+                    xy=[round(p['x'],2),round(p['y'],2),
+                                bool(p.get('by_exclusion'))]))
     template = Path(__file__).with_name('review_crossings.html').read_text()
     data = dict(candidates=candidates or {},extra=supplemental,lanes=lanes or {},frames=frames,groups=groups,url=folder.resolve().as_uri(),match=folder.parent.name)
     output.parent.mkdir(exist_ok=True,parents=True)

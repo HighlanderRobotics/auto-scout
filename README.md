@@ -203,6 +203,8 @@ Across seven Glendale matches, the second detector raised candidate coverage fro
 
 [Track-guided box recovery](DETAILS.md#track-guided-box-recovery) raised candidate coverage to 91.12% and took a median 0.71 seconds with existing detections. [Narrow corner boxes](DETAILS.md#narrow-corner-boxes) recovered 6.8 seconds for 8033 in QM42, bringing the seven-match map to 95.96% and box candidates to 91.16%. Team identity over all visible time remains unverified. A [background comparison](DETAILS.md#verify-weak-detections-against-the-field-background) found 39 more candidate boxes. The review shows these separately because neither addition on annotated frames matched a marked center.
 
+A separate [cross-match identity check](DETAILS.md#cross-match-appearance-check) compares robots with labeled examples from other matches. The dashboard links to the proposed QM69 correction. The second robot's path is uncertain, so the correction stays outside the primary benchmark.
+
 The [timing breakdown](results/glendale_parallax_timing.csv) puts the full sequential research workload at about 26 minutes per match on the test Mac. That estimate combines separate runs. The archived app alone took about four minutes.
 
 [Glendale detector benchmark](DETAILS.md#glendale-detector-comparison) compares the current detector, both CrabBots detectors and a second pass on incomplete frames. This experiment measures box coverage before tracking, with a separate visual check.

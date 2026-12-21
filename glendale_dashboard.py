@@ -180,6 +180,14 @@ def build(results, folder, visual=False):
             values['comparison'] += f"""<h2>What did background comparison add?</h2>
 <p>A color and motion check proposed {t['window_gain']} additional boxes. The experimental column includes them. The main candidate count excludes them. In {t['unknown_side']} cases, the original detector supplied no alliance color. The classifier was trained on the other six matches for each replay. Shifting the video test by 40 seconds in either direction yielded {t['shifted_early']} and {t['shifted_late']} additions on the eligible controls.</p>
 <p>The {t['marked_gain']} additions on annotated frames yielded {t['center_gain']} additional center matches. Choose Next recovered box to inspect the raw detector and window scores. These scores do not verify identity.</p>"""
+        if (results/'glendale_event_gallery.csv').exists():
+            gallery = Counter()
+            for r in read(results/'glendale_event_gallery.csv').values():
+                gallery.update(r)
+            link = '<a href="QM69-gallery.html">QM69</a>' if (folder/'QM69-gallery.html').exists() else 'QM69'
+            values['comparison'] += f"""<h2>Can other matches help identify robots?</h2>
+<p>Comparing each match with the other six yielded {gallery['readable']:,} confident matches to readable crops with {gallery['disagree']} number disagreements. The classifier also identified {gallery['unread']:,} crops without an exact local number. Before any changes, {gallery['unread_wrong_before']} disagreed with the map and {gallery['unread_miss_before']} had no match within one meter.</p>
+<p>In {link} at 75.8–77.0 seconds, the experimental labels follow 8533 through a crossing. Team 9772 is inferred by elimination and has an implausible jump at the end. These labels are separate from the primary scores.</p>"""
         if (results/'glendale_corner_link.csv').exists():
             values['comparison'] += camera_comparison(results,folder)
     for k,v in values.items():

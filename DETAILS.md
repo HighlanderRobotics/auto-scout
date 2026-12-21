@@ -2267,6 +2267,7 @@ Everything in a Lovat report is built from three inputs:
 | [Track-guided box recovery](#track-guided-box-recovery) | Match unused detector outputs to supported paths | Seven Glendale matches | 31 more candidates, 33,559 source boxes preserved | 91.12% candidates, 162 of 168 center hits | $0 API | 0.71 s median including cache reads |
 | [Narrow corner boxes](#narrow-corner-boxes) | Recover partial robot views during interior gaps | Seven Glendale matches | 34 positions, 15 new candidates, 33,559 source boxes preserved | 95.96% mapped, 91.16% candidates | $0 API | Median 0.42 s with cached inputs |
 | [Check for foreground changes](#verify-weak-detections-against-the-field-background) | Score unused boxes with a leave-one-match-out classifier | Seven Glendale matches | 39 optional candidates, zero additional center hits | 91.16% before, 91.27% experimental | $0 API | 14.21 s median feature extraction per match |
+| [Cross-match appearance check](#cross-match-appearance-check) | Recognize repeated teams from other matches | Seven Glendale matches | 2,250 confident matches with exact local reads, 3,968 additional appearance checks | QM69 withheld conflicts 6 to 5 | $0 API | Offline with cached S4 features |
 | [Appearance during OCR gaps](#appearance-during-ocr-gaps) | Repeated gallery matches and disagreement veto | Seven Glendale matches | 33,559 source boxes and all mapped positions retained | 43 disagreements in 5,918 reads at one second and 50 at five seconds | $0 API | Offline five-fold evaluation |
 | [Hidden start estimates](#hidden-start-estimates) | Estimate a far trench start after a delayed exit | Seven Glendale matches | 128 low-confidence estimates in QM38, unchanged source boxes and identity scores | 95.73% map including estimates, 91.03% candidates | $0 API | Offline replay |
 | [Far lane sightings](#far-lane-sightings) | Pair corner robot boxes with bumper stripes | Seven Glendale matches | 163 extra candidates, 33,559 original boxes preserved | 91.03% candidates, 95.36% map | $0 API | About 1.5 s for all seven from cache including controls |
@@ -2928,5 +2929,26 @@ Median extraction time was 14.21 seconds per match including training examples a
 ```sh
 python window_detector.py "$ROOT/matches" "$NEW/narrow" "$DIRECT" "$SCALES" "$NEW/lanes" "$NEW/boxes" "$VH" "$NEW/main" "$NEW/windows"
 python review_crossings.py "$NEW/starts/38.json" "$NEW/short_visual/38.json" "$ROOT/matches/2026cagle_qm38/frames" "$NEW/short_visual/QM38.html" --lanes "$NEW/lanes/38.json" --extra "$NEW/tracks/38.json" --candidates "$NEW/boxes/38.json" --windows "$NEW/windows/38.json"
+python glendale_dashboard.py "$NEW/short_visual" --visual
+```
+
+## Cross-match appearance check
+
+The [appearance audit](results/glendale_event_gallery.csv) keeps one exact S1 roster match per second per team per source match, requiring the correct alliance and a confidence of at least 0.98. For every query crop remove the entire current match from the S4 appearance gallery. Compare the mean of the two highest cosine similarities for each team across all other rosters. The winner needs a similarity of at least 0.68 and a lead of at least 0.15 before checking the current roster. This retrospective test uses later matches as well as earlier ones.
+
+Of 27,803 main robot crops, 2,250 passing the field and appearance checks also had an exact high-confidence current number. None disagreed. The appearance test abstains on many crops. Five winning names were outside the current roster. Exclude duplicate predictions for the same team and frame from position checks. Of 3,968 additional appearance checks without an exact local number, 24 disagreed with the initial map and 30 lacked a one-to-one match within one meter. These are selected machine comparisons. The appearance and number models see the same pixels. Neither establishes correctness over visible time.
+
+The experimental crossing rule requires a source track moving between two labels, three distinct matching frames, no contradictory appearance vote in the swapped segment and a match to the original team after the track ends. Only accept boundary changes with fewer steps over 36 inches, less total distance and a physically reachable path for the recognized robot. Preserve coordinates and mark the second team as inferred by elimination. In QM69 frames 379–385 this gives 8533 the continuous track. Team 9772 has an implausible jump of about 81 inches at the end. Keep the proposal separate. Only changed maps are written. All 33,559 source boxes were preserved.
+
+The [withheld-number test](results/glendale_event_gallery_holdout.csv) reruns the main visual labeling stage for the changed match, separately withholding one- and five-second blocks in five folds. Other-match gallery predictions use no current number. The proposed swap appeared in four folds of each test. Disagreements fell from six to five out of 854 checks, with four unmatched in both tests. The fit used this event during development. No improvement is claimed on other events.
+
+For the QM57 audit, 696 had no strong appearance match in 3,252 detector crops or 400 projected starting-area windows. The extra scan sampled 80 locations on the blue end every 40 seconds through 160 seconds. The same scan found six matches in QM38 and one in QM50. On exact local reads of 696 in those controls, a lead above 0.15 alone recognized 405 of 485. The stricter rule including absolute similarity recognized 392. An obstructed or unfamiliar robot could still evade detection. These observations do not prove absence. Keep all scheduled samples, including the 802 unresolved for 696 in QM57.
+
+Run the optional grid extraction in the existing Parallax vision environment. The second command can omit both --grid and --focus. Copy scores.csv and holdout.csv from the new event_gallery directory to the dashboard results directory as glendale_event_gallery.csv and glendale_event_gallery_holdout.csv.
+
+```sh
+python gallery_grid.py "$ROOT/matches" "$MODELS" "$NEW/narrow" "$NEW/grid" --matches-to-test 57 38 50
+python event_gallery.py "$NEW/narrow" "$NEW/features" "$NEW/main" "$NEW/event_gallery" --starts "$NEW/starts" --focus 696 --grid "$NEW/grid"
+python review_crossings.py "$NEW/narrow/69.json" "$NEW/event_gallery/69.json" "$ROOT/matches/2026cagle_qm69/frames" "$NEW/short_visual/QM69-gallery.html"
 python glendale_dashboard.py "$NEW/short_visual" --visual
 ```

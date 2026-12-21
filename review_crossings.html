@@ -68,9 +68,9 @@ function show(k){
   el('changes').append(card)
  }
  if(!extra.length&&!rows.length&&!data.candidates[k])el('changes').textContent='No label change on this frame.';
- for(const [from,to,x,y] of rows){
+ for(const [from,to,x,y,indirect] of rows){
   const box=document.createElement('article'),label=document.createElement('strong');
-  label.textContent=to;box.append(from+' → ',label,' · '+x+'%, '+y+'%');el('changes').append(box)
+  label.textContent=to;box.append(from+' → ',label,' · '+x+'%, '+y+'%'+(indirect?' · by elimination, uncertain':''));el('changes').append(box)
  }
 }
 function stop(){clearInterval(timer);timer=null;el('play').textContent='Play'}
