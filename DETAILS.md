@@ -2264,6 +2264,7 @@ Everything in a Lovat report is built from three inputs:
 |---|---|---|---|---|---|---|
 | [Corner track recovery](#corner-track-recovery) | Reconnect tracks using paired bumper reads and corner detections | Seven Glendale matches | 43 positions added, 33,559 source boxes preserved | 95.86% map, 91.03% candidates | $0 API | About 78 s of CPU OCR across seven cached matches |
 | [Short gaps and corner identities](#short-gaps-and-corner-identities) | Check inferred positions and replay camera disagreements | Seven Glendale matches | 7,838 adjusted mask samples, 2,298 corner reads | 5.89 to 4.46 inches on changed samples | $0 API | 232 s CPU for registered OCR across seven cached matches |
+| [Track-guided box recovery](#track-guided-box-recovery) | Match unused detector outputs to supported paths | Seven Glendale matches | 31 more candidates, 33,559 source boxes preserved | 91.12% candidates, 162 of 168 center hits | $0 API | 0.71 s median including cache reads |
 | [Appearance during OCR gaps](#appearance-during-ocr-gaps) | Repeated gallery matches and disagreement veto | Seven Glendale matches | 33,559 source boxes and all mapped positions retained | 43 disagreements in 5,918 reads at one second and 50 at five seconds | $0 API | Offline five-fold evaluation |
 | [Hidden start estimates](#hidden-start-estimates) | Estimate a far trench start after a delayed exit | Seven Glendale matches | 128 low-confidence estimates in QM38, unchanged source boxes and identity scores | 95.73% map including estimates, 91.03% candidates | $0 API | Offline replay |
 | [Far lane sightings](#far-lane-sightings) | Pair corner robot boxes with bumper stripes | Seven Glendale matches | 163 extra candidates, 33,559 original boxes preserved | 91.03% candidates, 95.36% map | $0 API | About 1.5 s for all seven from cache including controls |
@@ -2863,3 +2864,25 @@ Copy linked/scores.csv to the dashboard results as glendale_corner_link.csv alon
 python review_crossings.py "$NEW/short_visual/61.json" "$NEW/linked/61.json" "$ROOT/matches/2026cagle_qm61/frames" "$NEW/short_visual/QM61-corner.html"
 python glendale_dashboard.py "$NEW/short_visual" --visual
 ```
+
+## Track-guided box recovery
+
+The [recovery pass](results/glendale_track_candidates.csv) looks for actual robot boxes in frames with fewer detections than mapped positions. It uses a one-to-one assignment and requires a nearby same-color observation scoring above 0.4 on both sides within one second. An unused detector box must match the alliance, clear other mapped robots by 23 inches and land within 16 inches of the unmatched path. Screen for duplicates by field distance and image overlap. The hidden start cannot guide a recovery. Keep the guiding team separate from the detector observation.
+
+The replay added 16 vH2, three Parallax main and 12 paired corner candidates. Totals reached 31,189 of 34,230 scheduled robot samples. Coverage of estimated positions stayed at 32,813. The small labeled main-camera check increased from 161 to 162 of 168 centers with a new hit in QM38 frame 35. Circularly shifting the unused candidate pool by −200, +200, −81 and +81 frames yielded 1, 1, 3 and 0 additions respectively. These controls test timing dependence, leaving overall precision unknown.
+
+The [guarded identity test](results/glendale_corner_guard.csv) additionally requires two different frames in which corner digits fill missing main votes and support the proposed change. This removed the two additional QM38 disagreements. The one-second main check now stays at 43 of 5,918 and the corner check improves from 57 to 39 of 2,298. Five-second counts stay at 50 for main and improve from 57 to 54 for corners. All reductions came from QM61. These are development results on overlapping camera samples. Correct and incorrect identity time still require independent visibility traces.
+
+Use the preceding commands for the velocity maps and the guarded corner replay. VH points at the dense vH2 detector cache. Copy the two new scores tables from boxes and linked to the dashboard results directory as glendale_track_candidates.csv and glendale_corner_guard.csv. Use --candidates with the corresponding match file for each replay.
+
+```sh
+python track_candidates.py "$NEW/velocity" "$BASE" "$DIRECT" "$SCALES" "$NEW/lanes" "$VH" "$NEW/main" "$CORNERS" "$NEW/boxes"
+python review_crossings.py "$NEW/starts/38.json" "$NEW/short_visual/38.json" "$ROOT/matches/2026cagle_qm38/frames" "$NEW/short_visual/QM38.html" --lanes "$NEW/lanes/38.json" --candidates "$NEW/boxes/38.json"
+python glendale_dashboard.py "$NEW/short_visual" --visual
+```
+
+### Time per Glendale match
+
+The [timing table](results/glendale_parallax_timing.csv) uses seconds. Each serial subtotal sums the archived app, vH2, gallery extraction, Parallax main and corner detectors, guided crops, both corner number passes, main number and appearance extraction, and cached box recovery for the same match. QM61 includes the first 80 frames before the identity job resumed. Median subtotal was 26 minutes 4 seconds, ranging from 21 minutes 35 seconds to 40 minutes 13 seconds. The archived app median was 4 minutes 3 seconds. The median interval excluding the overnight break after QM52 was 8 minutes 35 seconds.
+
+The subtotal reconstructs separate experimental stages. Some ran concurrently with other work, some repeated crops, and some reused earlier outputs. It excludes evaluation folds, unlogged setup, map postprocessing and review rendering. It does not measure wall time for an integrated release. Box recovery was timed separately by loading cached inputs and running proposals and recover once without the negative controls. The median was 0.713 seconds including input reads and 0.454 seconds after loading. All seven additions files reproduced exactly. The largest median components were lower-camera detection at 499.53 seconds and main-camera number and appearance extraction at 327.69 seconds.

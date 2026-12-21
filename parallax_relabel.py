@@ -211,7 +211,7 @@ def disputed(teams,selected,keys,votes):
     return False
 
 
-def relabel(data, votes, *, visual=False, corner=False):
+def relabel(data, votes, *, visual=False, corner=False, camera_keys=None):
     method = 'corner_relabel' if corner else 'parallax_relabel'
     if data['fps']!=5 or method in data['summary']:
         return
@@ -246,6 +246,12 @@ def relabel(data, votes, *, visual=False, corner=False):
                                                original_team=old,prior_method=source.get('method'))
                         edits[t]+=1
             if corner:
+                if camera_keys is not None:
+                    support = {k for _,k in members for i,j in enumerate(selected[k])
+                               if i!=j and (k,teams[j]) in camera_keys
+                               and votes[k,teams[j]][0]==teams[i]}
+                    if len(support)<2:
+                        continue
                 if any(votes.get((k,teams[j]),(None,None))[0] not in (None,teams[i])
                        for _,k in members for i,j in enumerate(selected[k]) if i!=j):
                     continue

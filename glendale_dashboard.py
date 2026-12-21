@@ -83,7 +83,10 @@ def camera_comparison(results,folder):
     changed = sum(int(r['changed']) for r in masks)
     def error(key):
         return sum(float(r[key])*int(r['changed']) for r in masks)/changed
-    with (results/'glendale_corner_link.csv').open() as f:
+    path = results/'glendale_corner_guard.csv'
+    if not path.exists():
+        path = results/'glendale_corner_link.csv'
+    with path.open() as f:
         checks = [{k:int(v) for k,v in r.items()} for r in csv.DictReader(f)]
     lines = []
     for seconds in (1,5):
@@ -107,6 +110,15 @@ def build(results, folder, visual=False):
     rows = list(combine(results))
     if visual:
         visual_comparison(results,rows)
+        if (results/'glendale_track_candidates.csv').exists():
+            boxes = read(results/'glendale_track_candidates.csv')
+            for r in rows:
+                b = boxes[r['qm']]
+                if (r['boxes']!=b['before'] or r['source_boxes']!=b['source_boxes']
+                        or b['after']!=b['before']+b['vh']+b['main']+b['corner']):
+                    raise ValueError('Inconsistent candidate counts')
+                r.update(boxes=b['after'],rescued=b['after']-b['before'],
+                         main_gain=b['vh']+b['main'],corner_gain=b['corner'])
     total = Counter()
     lines = []
     for r in rows:
@@ -132,6 +144,9 @@ def build(results, folder, visual=False):
 <h2>What happens when numbers disappear?</h2>
 <p>Adding repeated appearance matches changed disagreements from {t['old_short']} to {t['wrong_after']} for one-second gaps and from {t['old_long']} to {t['new_long']} for five-second gaps. Both tests withheld the same {t['readable']:,} reads in different groups. The table above uses the one-second test.</p>
 <p>On its own, the appearance model agreed with {t['visual_agree']:,} readings, disagreed with {t['visual_disagree']} and abstained on {t['abstain']:,}. The camera still saw the robots. These tests hide OCR results only.</p>"""
+        if t['rescued']:
+            values['comparison'] += f"""<h2>Which detections came back?</h2>
+<p>Track guidance recovered {t['main_gain']} main and {t['corner_gain']} corner boxes already included in the candidate total. Open a replay and choose Next recovered box. The pink outline is a detector observation. The team guiding the search is an estimate.</p>"""
         if (results/'glendale_corner_link.csv').exists():
             values['comparison'] += camera_comparison(results,folder)
     for k,v in values.items():

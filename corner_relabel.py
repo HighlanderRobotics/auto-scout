@@ -36,6 +36,12 @@ def merge(data, votes, refs):
     return result
 
 
+def repair(data,votes,refs):
+    combined = merge(data,votes,refs)
+    keys = {key for key,value in combined.items() if value!=votes.get(key)}
+    relabel(data,combined,corner=True,camera_keys=keys)
+
+
 def evaluate(data,items,refs,seconds):
     main = readable(data,items)
     counts = defaultdict(Counter)
@@ -46,7 +52,7 @@ def evaluate(data,items,refs,seconds):
         score('before')
         votes = evidence(revised,items,hidden)
         training = {key:v for key,v in refs.items() if not hidden(key[0])}
-        relabel(revised,merge(revised,votes,training),corner=True)
+        repair(revised,votes,training)
         score('after')
     holdout(data,items,seconds=seconds,observe=observe,visual=True)
     return {f'{label}_{metric}':count[metric] for label,count in counts.items()
@@ -64,7 +70,7 @@ def run(args,q):
         yield dict(qm=q,seconds=seconds,**evaluate(data,items,refs,seconds))
     old = snapshot(data)
     relabel(data,evidence(data,items,visual=True),visual=True)
-    relabel(data,merge(data,evidence(data,items),refs),corner=True)
+    repair(data,evidence(data,items),refs)
     check = compare_local(old,snapshot(data))
     if any(n for key,n in check.items() if key!='same'):
         raise ValueError('Changed source observations')

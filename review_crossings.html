@@ -35,6 +35,12 @@ if(recovered.length){
  const btn=document.createElement('button');btn.textContent='Recovered corner track';
  btn.onclick=()=>{stop();show(recovered[0])};el('lane').append(btn)
 }
+const boxes=Object.keys(data.candidates).map(Number).sort((a,b)=>a-b);
+if(boxes.length){
+ const next=document.createElement('button');next.textContent='Next recovered box';
+ next.onclick=()=>{stop();show(boxes.find(k=>k>+slider.value)??boxes[0])};
+ el('lane').append(next,'Pink outlines show current-frame candidates on '+boxes.length+' frames.');
+}
 function show(k){
  k=Math.max(0,Math.min(data.frames.length-1,k));slider.value=k;
  const [t,rows]=data.frames[k];
@@ -42,11 +48,11 @@ function show(k){
  el('clock').textContent=t.toFixed(1)+' s · frame '+k;
  el('overlay').replaceChildren();
  const extra=data.extra[k]??[];
- for(const item of [...(data.lanes[k]??[]),...extra]){
+ for(const item of [...(data.lanes[k]??[]),...extra,...(data.candidates[k]??[])]){
   if(!item.box)continue;
   const [x,y,u,v]=item.box;
   const rect=document.createElementNS('http://www.w3.org/2000/svg','rect');
-  for(const [key,value] of Object.entries({x,y,width:u-x,height:v-y,fill:'none',stroke:item.team?'#69dbff':'#ffdc64','stroke-width':4}))rect.setAttribute(key,value);
+  for(const [key,value] of Object.entries({x,y,width:u-x,height:v-y,fill:'none',stroke:item.guide_team?'#ff85bf':item.team?'#69dbff':'#ffdc64','stroke-width':4}))rect.setAttribute(key,value);
   el('overlay').append(rect)
  }
  el('changes').replaceChildren();
@@ -55,7 +61,12 @@ function show(k){
   card.textContent=item.team+' · '+(item.box?'Corner detection in cyan':'Motion estimate')+(item.number?' · bumper read '+item.number:'');
   el('changes').append(card)
  }
- if(!extra.length&&!rows.length)el('changes').textContent='No label change on this frame.';
+ for(const item of data.candidates[k]??[]){
+  const card=document.createElement('article');
+  card.textContent=item.origin+' · '+item.side+' · detector score '+item.score.toFixed(2)+' · guided by estimated track '+item.guide_team;
+  el('changes').append(card)
+ }
+ if(!extra.length&&!rows.length&&!data.candidates[k])el('changes').textContent='No label change on this frame.';
  for(const [from,to,x,y] of rows){
   const box=document.createElement('article'),label=document.createElement('strong');
   label.textContent=to;box.append(from+' → ',label,' · '+x+'%, '+y+'%');el('changes').append(box)
