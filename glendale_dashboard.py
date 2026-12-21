@@ -119,6 +119,19 @@ def build(results, folder, visual=False):
                     raise ValueError('Inconsistent candidate counts')
                 r.update(boxes=b['after'],rescued=b['after']-b['before'],
                          main_gain=b['vh']+b['main'],corner_gain=b['corner'])
+        if (results/'glendale_narrow_camera.csv').exists():
+            narrow = read(results/'glendale_narrow_camera.csv')
+            for r in rows:
+                b = narrow[r['qm']]
+                if (b['map_before']!=r['mapped'] or b['source_boxes']!=r['source_boxes']
+                        or b['direct_before']!=r['boxes']
+                        or b['map_after']!=b['map_before']+b['camera']+b['motion']
+                        or not 0<=b['direct_after']-b['direct_before']<=b['camera']):
+                    raise ValueError('Inconsistent narrow box results')
+                r.update(mapped=b['map_after'],boxes=b['direct_after'],
+                         narrow_gain=b['direct_after']-b['direct_before'],
+                         narrow_camera=b['camera'],narrow_motion=b['motion'],
+                         tested=b['mask34_tested'],within=b['mask34_within'])
     total = Counter()
     lines = []
     for r in rows:
@@ -144,6 +157,11 @@ def build(results, folder, visual=False):
 <h2>What happens when numbers disappear?</h2>
 <p>Adding repeated appearance matches changed disagreements from {t['old_short']} to {t['wrong_after']} for one-second gaps and from {t['old_long']} to {t['new_long']} for five-second gaps. Both tests withheld the same {t['readable']:,} reads in different groups. The table above uses the one-second test.</p>
 <p>On its own, the appearance model agreed with {t['visual_agree']:,} readings, disagreed with {t['visual_disagree']} and abstained on {t['abstain']:,}. The camera still saw the robots. These tests hide OCR results only.</p>"""
+        if t['narrow_camera']:
+            link = '<a href="QM42-narrow.html">QM42</a>' if (folder/'QM42-narrow.html').is_file() else 'QM42'
+            values['comparison'] += f"""<h2>Where was 8033 during auto?</h2>
+<p>At 6.2–12.8 seconds in {link}, the corner camera helped recover {t['narrow_camera']} observed positions and {t['narrow_motion']} motion estimates. Only {t['narrow_gain']} detections passed duplicate and capacity checks as new candidates.</p>
+<p>When we hid 6.8-second sections of known tracks, {t['within']} of {t['tested']} checked positions on recovered sections landed within one meter of a main-camera observation. We used these matches to develop the method.</p>"""
         if t['rescued']:
             values['comparison'] += f"""<h2>Which detections came back?</h2>
 <p>Track guidance recovered {t['main_gain']} main and {t['corner_gain']} corner boxes already included in the candidate total. Open a replay and choose Next recovered box. The pink outline is a detector observation. The team guiding the search is an estimate.</p>"""

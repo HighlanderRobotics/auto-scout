@@ -35,9 +35,10 @@ def build(original, revised, folder, output, lanes=None, extra=None, candidates=
                 raise ValueError('Original points changed')
             for k in sorted(pts.keys()-new[t].keys()):
                 p = pts[k]
-                if p.get('method') not in ('corner_motion','corner_track'):
+                if p.get('method') not in ('corner_motion','corner_track','narrow_motion','narrow_camera'):
                     raise ValueError('Unknown corner estimate')
-                supplemental.setdefault(k,[]).append(dict(team=t,box=p.get('box'),number=p.get('number')))
+                supplemental.setdefault(k,[]).append(dict(team=t,box=p.get('box'),number=p.get('number'),
+                    xy=[round(p['x'],2),round(p['y'],2)]))
     template = Path(__file__).with_name('review_crossings.html').read_text()
     data = dict(candidates=candidates or {},extra=supplemental,lanes=lanes or {},frames=frames,groups=groups,url=folder.resolve().as_uri(),match=folder.parent.name)
     output.parent.mkdir(exist_ok=True,parents=True)

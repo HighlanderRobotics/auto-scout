@@ -16,12 +16,13 @@ from parallax_fusion import camera_rows,validate,project
 from terrain import L,W,inches,clear,valid
 
 
-def route(anchors,occupied):
+def route(anchors,occupied,*,handoff=None):
     """Use a bounded grid search for the minimum adjustment to clear nearby robots."""
     idx = sorted(anchors)
     states = {anchors[idx[0]]:(0,[])}
     for a,b in zip(idx,idx[1:]):
-        if b-a>16 or dist(anchors[a],anchors[b])>min(65,30*(b-a)):
+        limit = 120 if handoff and (a==idx[0] or b==idx[-1]) and b-a<=4 else 65
+        if b-a>16 or dist(anchors[a],anchors[b])>min(limit,30*(b-a)):
             return {}
         for k in range(a+1,b+1):
             f = (k-a)/(b-a)
@@ -35,11 +36,14 @@ def route(anchors,occupied):
                         continue
                     if k!=idx[-1] and (not valid(p) or any(dist(p,r)<24 for r in occupied[k])):
                         continue
+                    residual = dist(p,handoff[k]) if handoff and k in handoff else 0.
+                    if residual>1/.0254:
+                        continue
                     possible = [(cost+.1*dist(p,q)**2,q) for q,(cost,_) in states.items()
                                 if dist(p,q)<=36 and clear(p,q)]
                     if possible:
                         cost,parent = min(possible)
-                        candidates[p] = (cost+dx**2+dy**2,states[parent][1]+[p])
+                        candidates[p] = (cost+dx**2+dy**2+residual**2,states[parent][1]+[p])
             states = candidates
             if not states:
                 return {}

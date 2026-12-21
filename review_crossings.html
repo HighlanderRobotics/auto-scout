@@ -58,7 +58,7 @@ function show(k){
  el('changes').replaceChildren();
  for(const item of extra){
   const card=document.createElement('article');
-  card.textContent=item.team+' · '+(item.box?'Corner detection in cyan':'Motion estimate')+(item.number?' · bumper read '+item.number:'');
+  card.textContent=item.team+' · '+(item.box?'Corner detection':'Motion estimate')+(item.number?' · bumper read '+item.number:'')+' · field position '+item.xy.join('%, ')+'%';
   el('changes').append(card)
  }
  for(const item of data.candidates[k]??[]){
@@ -82,5 +82,9 @@ slider.oninput=()=>step(0);el('prev').onclick=()=>step(-1);el('next').onclick=()
 document.onkeydown=e=>{if(['ArrowRight','ArrowLeft'].includes(e.key)){e.preventDefault();step(e.key==='ArrowRight'?1:-1)}};
 el('play').onclick=()=>{if(timer)return stop();el('play').textContent='Pause';
  timer=setInterval(()=>{if(slider.value===slider.max)return stop();show(+slider.value+1)},200)};
-show(data.groups[0]?.[0]??hits[0]??0);
+if(!data.groups.length && recovered.length){
+ document.querySelector('h1').textContent='Recovered corner track';
+ document.querySelector('p').textContent='Step through the gap with the arrow keys. Cyan marks corner observations. Pink marks new candidate boxes. Motion estimates have no box.';
+}
+show(data.groups[0]?.[0]??recovered[0]??hits[0]??0);
 </script></html>
