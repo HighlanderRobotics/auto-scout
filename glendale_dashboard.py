@@ -72,6 +72,37 @@ def visual_comparison(results, rows):
                  visual_disagree=p['disagree'],abstain=p['abstain'])
 
 
+def camera_comparison(results,folder):
+    counts = Counter()
+    for r in read(results/'glendale_corner_audit.csv').values():
+        counts.update(r)
+    with (results/'glendale_velocity_mask.csv').open() as f:
+        masks = list(csv.DictReader(f))
+    if sorted(int(r['qm']) for r in masks)!=sorted(MATCHES):
+        raise ValueError('Incomplete position test')
+    changed = sum(int(r['changed']) for r in masks)
+    def error(key):
+        return sum(float(r[key])*int(r['changed']) for r in masks)/changed
+    with (results/'glendale_corner_link.csv').open() as f:
+        checks = [{k:int(v) for k,v in r.items()} for r in csv.DictReader(f)]
+    lines = []
+    for seconds in (1,5):
+        subset = [r for r in checks if r['seconds']==seconds]
+        if sorted(r['qm'] for r in subset)!=sorted(MATCHES):
+            raise ValueError('Incomplete camera test')
+        total = Counter()
+        for r in subset:
+            total.update(r)
+        lines.append(f"<p>With {seconds} s of numbers hidden from both views, corner disagreements changed from {total['corner_before_wrong']} to {total['corner_after_wrong']} and main disagreements from {total['main_before_wrong']} to {total['main_after_wrong']}.</p>")
+    review = 'QM61-corner.html' if (folder/'QM61-corner.html').is_file() else 'QM61.html'
+    return f"""<h2>What did the other camera catch?</h2>
+<p>When the main camera lacked the same number, {counts['corner_only_wrong_before']} of {counts['corner_only_reads']:,} corner reads disagreed with the map and {counts['corner_only_miss_before']} had no nearby match. Camera alignment can affect both counts.</p>
+<p>The experimental second identity pass is separate from the replay above. See the opening of <a href="{review}">QM61</a> for the disputed path of 6036.</p>
+{''.join(lines)}
+<h2>How close were the motion estimates?</h2>
+<p>In simulated one-second gaps, the velocity pass changed {changed:,} positions. Average distance to the hidden observations on those samples fell from {error('error_before'):.2f} to {error('error_after'):.2f} inches. This adds no detections.</p>"""
+
+
 def build(results, folder, visual=False):
     rows = list(combine(results))
     if visual:
@@ -101,6 +132,8 @@ def build(results, folder, visual=False):
 <h2>What happens when numbers disappear?</h2>
 <p>Adding repeated appearance matches changed disagreements from {t['old_short']} to {t['wrong_after']} for one-second gaps and from {t['old_long']} to {t['new_long']} for five-second gaps. Both tests withheld the same {t['readable']:,} reads in different groups. The table above uses the one-second test.</p>
 <p>On its own, the appearance model agreed with {t['visual_agree']:,} readings, disagreed with {t['visual_disagree']} and abstained on {t['abstain']:,}. The camera still saw the robots. These tests hide OCR results only.</p>"""
+        if (results/'glendale_corner_link.csv').exists():
+            values['comparison'] += camera_comparison(results,folder)
     for k,v in values.items():
         template = template.replace('__'+k+'__',str(v))
     (folder/'index.html').write_text(template)

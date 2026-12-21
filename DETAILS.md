@@ -2263,6 +2263,7 @@ Everything in a Lovat report is built from three inputs:
 | Run | Model | Changes | Correct names | Boxes in the right place | Cost per frame | Cost per match (840 frames) |
 |---|---|---|---|---|---|---|
 | [Corner track recovery](#corner-track-recovery) | Reconnect tracks using paired bumper reads and corner detections | Seven Glendale matches | 43 positions added, 33,559 source boxes preserved | 95.86% map, 91.03% candidates | $0 API | About 78 s of CPU OCR across seven cached matches |
+| [Short gaps and corner identities](#short-gaps-and-corner-identities) | Check inferred positions and replay camera disagreements | Seven Glendale matches | 7,838 adjusted mask samples, 2,298 corner reads | 5.89 to 4.46 inches on changed samples | $0 API | 232 s CPU for registered OCR across seven cached matches |
 | [Appearance during OCR gaps](#appearance-during-ocr-gaps) | Repeated gallery matches and disagreement veto | Seven Glendale matches | 33,559 source boxes and all mapped positions retained | 43 disagreements in 5,918 reads at one second and 50 at five seconds | $0 API | Offline five-fold evaluation |
 | [Hidden start estimates](#hidden-start-estimates) | Estimate a far trench start after a delayed exit | Seven Glendale matches | 128 low-confidence estimates in QM38, unchanged source boxes and identity scores | 95.73% map including estimates, 91.03% candidates | $0 API | Offline replay |
 | [Far lane sightings](#far-lane-sightings) | Pair corner robot boxes with bumper stripes | Seven Glendale matches | 163 extra candidates, 33,559 original boxes preserved | 91.03% candidates, 95.36% map | $0 API | About 1.5 s for all seven from cache including controls |
@@ -2826,5 +2827,39 @@ python corner_digits.py "$ROOT/matches" "$MODELS/s1_digits.pt" "$DIRECT" "$SCALE
 python corner_track.py "$NEW/short_visual" "$BASE" "$CORNERS" "$NEW/reads" "$NEW/tracks"
 python corner_partial.py "$NEW/tracks" "$DIRECT" "$SCALES" "$NEW/lanes" "$CORNERS" "$NEW/reads" "$NEW/partial"
 python review_crossings.py "$NEW/starts/57.json" "$NEW/short_visual/57.json" "$ROOT/matches/2026cagle_qm57/frames" "$NEW/short_visual/QM57.html" --lanes "$NEW/lanes/57.json" --extra "$NEW/tracks/57.json"
+python glendale_dashboard.py "$NEW/short_visual" --visual
+```
+
+## Short gaps and corner identities
+
+The [velocity pass](results/glendale_velocity.csv) adjusts 611 existing estimates. A cubic curve uses the robot's speed entering and leaving a gap of up to nine frames at 5 Hz. Blend 60% of its displacement from the straight line, reject terrain crossings and speeds over 36 inches per sample, and skip the gap if any adjustment exceeds 20 inches or either path comes within a meter of another mapped robot. Keep the old location in linear_inches. The detector boxes, names and coverage totals stay fixed.
+
+The [masked position test](results/glendale_velocity_mask.csv) hid one second at a time between observations. Of 9,050 masked samples, 7,838 changed. Mean distance to the withheld observations fell from 5.89 to 4.46 inches on that subset. These are detector positions on relatively clear paths. Actual occlusions can be harder. The [main-camera replay](results/glendale_velocity_holdout.csv) kept 43 disagreements for one-second gaps and 50 for five-second gaps with 26 unmatched in each. The checks run before adding corner tracks. A rejected [separation rule](results/glendale_separation.csv) reduced overlaps below 16 inches from 278 to 59 but [increased errors](results/glendale_contact_mask.csv) from 11.10 to 14.00 inches on its 52 changed samples. It also [introduced disagreements](results/glendale_separation_holdout.csv).
+
+The [camera audit](results/glendale_corner_audit.csv) used 5,920 paired crops from registered views, including times when all six robots were mapped. Keep a unique exact roster number per team and frame at confidence 0.98 or above. Assign positions by distance within one meter before checking the names. Both maps had 57 disagreements and 94 unmatched out of 2,298 reads. Excluding team-times with the same number readable from the main camera left 47 disagreements and 83 unmatched out of 1,498. QM50 alone accounts for 58 unmatched. Projection error can look like an identity error. The cameras share registration and tracking inputs. Neither set measures all visible time.
+
+Use fresh outputs with the directories from the preceding experiments. Only the first command needs the local vision environment and Parallax reader. The two separation commands and the mask without --velocity reproduce the rejected control.
+
+```sh
+python corner_digits.py "$ROOT/matches" "$MODELS/s1_digits.pt" "$DIRECT" "$SCALES" "$NEW/lanes" "$CORNERS" "$NEW/registered" --registered "$BASE"
+python velocity_bridge.py "$NEW/tracks" "$NEW/velocity"
+python contact_mask.py "$NEW/tracks" "$NEW/mask.csv" --velocity
+python separation_audit.py "$NEW/starts" "$NEW/features" "$NEW/main" "$NEW/holdout.csv" --velocity
+python separate_tracks.py "$NEW/tracks" "$NEW/separated"
+python contact_mask.py "$NEW/tracks" "$NEW/control.csv"
+python separation_audit.py "$NEW/starts" "$NEW/features" "$NEW/main" "$NEW/control_holdout.csv"
+python velocity_bridge.py "$NEW/short_visual" "$NEW/blind_velocity"
+python corner_audit.py "$BASE" "$NEW/short_visual" "$NEW/blind_velocity" "$CORNERS" "$NEW/registered" "$NEW/features" "$NEW/main" "$NEW/camera.csv"
+python corner_relabel.py "$BASE" "$NEW/starts" "$CORNERS" "$NEW/registered" "$NEW/features" "$NEW/main" "$NEW/linked"
+```
+
+The [second identity pass](results/glendale_corner_link.csv) favors mutually unique paths within 36 inches between adjacent frames. It accepts changes lasting up to 15 seconds with at least four frames of supporting numbers, no conflicting associated number on a changed slot and fewer implausible jumps. Corner votes fill only missing main votes where the nearest mapped robot is within 24 inches, matches the alliance, and leads the next closest by at least 12 inches. Names assigned by elimination are estimates.
+
+Hide numbers from both cameras in the same time blocks, rebuilding the main appearance gallery for each fold. With one-second gaps, corner disagreements fell from 57 to 39 out of 2,298. All 18 improvements came from QM61. Main disagreements rose from 43 to 45 out of 5,918 due to QM38. With five-second gaps, corner disagreements fell from 57 to 54 and main disagreements stayed at 50. Unmatched counts held at 94 corner and 26 main. These samples overlap. Do not pool them. The fitted pass changed 114 names in the first 12 seconds of QM61 only. It preserved all 33,559 source boxes. Keep this experiment separate pending independent validation.
+
+Copy linked/scores.csv to the dashboard results as glendale_corner_link.csv alongside glendale_velocity_mask.csv and glendale_corner_audit.csv. Generate the supplemental replay before rebuilding the visual dashboard.
+
+```sh
+python review_crossings.py "$NEW/short_visual/61.json" "$NEW/linked/61.json" "$ROOT/matches/2026cagle_qm61/frames" "$NEW/short_visual/QM61-corner.html"
 python glendale_dashboard.py "$NEW/short_visual" --visual
 ```

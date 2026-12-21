@@ -16,7 +16,8 @@ def build(original, revised, folder, output, lanes=None, extra=None):
         changed = []
         for t in teams:
             p = new[t].get(k)
-            if p and p.get('method')=='parallax_relabel':
+            if (p and p.get('method') in ('parallax_relabel','corner_relabel')
+                    and p!=old[t].get(k)):
                 changed.append([p['original_team'],t,round(p['x'],2),round(p['y'],2)])
         frames.append([frame['t'],changed])
     groups = []

@@ -42,6 +42,23 @@ def queries(cache,rows):
                 yield dict(k=k,cam=cam,side=side,box=box,bumper=[x,y,u,v],score=s)
 
 
+def registered_queries(base,cache):
+    """Target both accepted views, irrespective of any missing main detections."""
+    from parallax_fusion import camera_rows, validate, project
+    accepted = set()
+    for cam in (0,1):
+        source = list(camera_rows(cache,cam))
+        matrix,_ = validate(base,source,cam)
+        if matrix is None:
+            continue
+        for k,uv,_,_,box in source:
+            if project(uv,matrix) is not None:
+                accepted.add((k,tuple(box)))
+    for task in queries(cache,[[] for _ in cache]):
+        if (task['k'],tuple(task['box'])) in accepted:
+            yield task
+
+
 def run(args):
     import torch
     from web.students.digit_reader import DigitReader
@@ -56,7 +73,12 @@ def run(args):
         cfg = json.loads((folder/'match_config.json').read_text())
         roster = {s:cfg[s] for s in ('red','blue')}
         rows = load_rows(args.direct,args.scales,args.lanes,q)
-        tasks = list(queries(read_extra(args.corners/str(q)),rows))
+        cache = read_extra(args.corners/str(q))
+        if args.registered:
+            base = json.loads((args.registered/f'{q}.json').read_text())
+            tasks = list(registered_queries(base,cache))
+        else:
+            tasks = list(queries(cache,rows))
         start = perf_counter()
         print(q,len(tasks),flush=True)
         with (args.out/f'{q}.jsonl').open('x') as dest:
@@ -82,5 +104,6 @@ if __name__=='__main__':
     p = argparse.ArgumentParser()
     for name in ('matches','weights','direct','scales','lanes','corners','out'):
         p.add_argument(name,type=Path)
+    p.add_argument('--registered',type=Path)
     p.add_argument('--device',default='cpu')
     run(p.parse_args())

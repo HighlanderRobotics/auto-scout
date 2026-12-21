@@ -84,7 +84,7 @@ def corroborate(votes,strong):
     return result
 
 
-def solve(teams, grid, votes, n):
+def solve(teams, grid, votes, n, *, continuity=False):
     """Assign three slot occupants jointly. Each state preserves the roster."""
     frames = [[inches(grid[t][k]) if k in grid[t] else None for t in teams] for k in range(n)]
     score = {IDENTITY:0.}
@@ -98,6 +98,19 @@ def solve(teams, grid, votes, n):
                     if p and q:
                         distance = dist(p,q)
                         transition[i][j] = min(4.,(distance/30)**2) + 9*(distance>48)
+            if continuity:
+                for i,x in enumerate(frames[k-1]):
+                    if not x:
+                        continue
+                    dest = [j for j,y in enumerate(points) if y and dist(x,y)<=36]
+                    if len(dest)!=1:
+                        continue
+                    j = dest[0]
+                    if sum(1 for z in frames[k-1] if z and dist(z,points[j])<=36)!=1:
+                        continue
+                    for h in range(3):
+                        if h!=j:
+                            transition[i][h]+=18
         for state in STATES:
             cost = 0.
             for i,j in enumerate(state):
@@ -143,7 +156,7 @@ def crossing_tail(teams, states, grid, supported, corroborated, start, end):
             max(d(a,b),d(b,a))<=36 and d(a,b)+d(b,a)<d(a,a)+d(b,b))
 
 
-def confirmed(teams, states, votes, grid=None):
+def confirmed(teams, states, votes, grid=None, *, corner=False):
     """Each contiguous departure needs at least two separate frames of directed reads."""
     start = 0
     while start<len(states):
@@ -161,6 +174,11 @@ def confirmed(teams, states, votes, grid=None):
         # Avoid clipping in mid-motion. Reject the whole permutation if
         # there is a long interval with neither reads nor appearance support.
         if len(supported)>=2:
+            if corner:
+                if len(supported)>=4 and end-start<=75:
+                    yield from ((k,states[k]) for k in range(start,end))
+                start = end
+                continue
             corroborated = supported.copy()
             for k in range(start,end):
                 for i,j in enumerate(states[k]):
@@ -193,8 +211,9 @@ def disputed(teams,selected,keys,votes):
     return False
 
 
-def relabel(data, votes, *, visual=False):
-    if data['fps']!=5 or 'parallax_relabel' in data['summary']:
+def relabel(data, votes, *, visual=False, corner=False):
+    method = 'corner_relabel' if corner else 'parallax_relabel'
+    if data['fps']!=5 or method in data['summary']:
         return
     grid = samples(data)
     from itertools import groupby
@@ -207,8 +226,8 @@ def relabel(data, votes, *, visual=False):
                    for a,b in zip(keys,keys[1:]))
 
     for teams in (data['roster'][:3],data['roster'][3:]):
-        states = solve(teams,grid,votes,len(data['frames']))
-        selected = dict(confirmed(teams,states,votes,grid))
+        states = solve(teams,grid,votes,len(data['frames']),continuity=corner)
+        selected = dict(confirmed(teams,states,votes,grid,corner=corner))
         for _,members in groupby(enumerate(sorted(selected)),lambda item:item[1]-item[0]):
             members = list(members)
             if visual and disputed(teams,selected,[k for _,k in members],votes):
@@ -223,9 +242,15 @@ def relabel(data, votes, *, visual=False):
                     candidate[t].pop(k,None)
                     if k in grid[old]:
                         source = grid[old][k]
-                        candidate[t][k] = dict(source,estimated=True,method='parallax_relabel',
+                        candidate[t][k] = dict(source,estimated=True,method=method,
                                                original_team=old,prior_method=source.get('method'))
                         edits[t]+=1
+            if corner:
+                if any(votes.get((k,teams[j]),(None,None))[0] not in (None,teams[i])
+                       for _,k in members for i,j in enumerate(selected[k]) if i!=j):
+                    continue
+                if sum(jumps(candidate[t]) for t in teams)>=sum(jumps(result[t]) for t in teams):
+                    continue
             if sum(jumps(candidate[t]) for t in teams)>sum(jumps(result[t]) for t in teams):
                 continue
             for t in teams:
@@ -244,7 +269,7 @@ def relabel(data, votes, *, visual=False):
     if 'coverage_pass' in data['summary']:
         counts = Counter(p.get('method','named') for pts in samples(data).values() for p in pts.values())
         data['summary']['coverage_pass']['methods'] = dict(counts)
-    data['summary']['parallax_relabel'] = {t:n for t,n in changes.items() if n}
+    data['summary'][method] = {t:n for t,n in changes.items() if n}
 
 
 def check(data, votes):
