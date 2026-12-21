@@ -2266,6 +2266,7 @@ Everything in a Lovat report is built from three inputs:
 | [Short gaps and corner identities](#short-gaps-and-corner-identities) | Check inferred positions and replay camera disagreements | Seven Glendale matches | 7,838 adjusted mask samples, 2,298 corner reads | 5.89 to 4.46 inches on changed samples | $0 API | 232 s CPU for registered OCR across seven cached matches |
 | [Track-guided box recovery](#track-guided-box-recovery) | Match unused detector outputs to supported paths | Seven Glendale matches | 31 more candidates, 33,559 source boxes preserved | 91.12% candidates, 162 of 168 center hits | $0 API | 0.71 s median including cache reads |
 | [Narrow corner boxes](#narrow-corner-boxes) | Recover partial robot views during interior gaps | Seven Glendale matches | 34 positions, 15 new candidates, 33,559 source boxes preserved | 95.96% mapped, 91.16% candidates | $0 API | Median 0.42 s with cached inputs |
+| [Check for foreground changes](#verify-weak-detections-against-the-field-background) | Score unused boxes with a leave-one-match-out classifier | Seven Glendale matches | 39 optional candidates, zero additional center hits | 91.16% before, 91.27% experimental | $0 API | 14.21 s median feature extraction per match |
 | [Appearance during OCR gaps](#appearance-during-ocr-gaps) | Repeated gallery matches and disagreement veto | Seven Glendale matches | 33,559 source boxes and all mapped positions retained | 43 disagreements in 5,918 reads at one second and 50 at five seconds | $0 API | Offline five-fold evaluation |
 | [Hidden start estimates](#hidden-start-estimates) | Estimate a far trench start after a delayed exit | Seven Glendale matches | 128 low-confidence estimates in QM38, unchanged source boxes and identity scores | 95.73% map including estimates, 91.03% candidates | $0 API | Offline replay |
 | [Far lane sightings](#far-lane-sightings) | Pair corner robot boxes with bumper stripes | Seven Glendale matches | 163 extra candidates, 33,559 original boxes preserved | 91.03% candidates, 95.36% map | $0 API | About 1.5 s for all seven from cache including controls |
@@ -2905,5 +2906,27 @@ Use velocity maps, registered digits and the preceding candidate outputs. Copy n
 ```sh
 python narrow_camera.py "$NEW/velocity" "$BASE" "$CORNERS" "$NEW/registered" "$DIRECT" "$SCALES" "$NEW/lanes" "$NEW/boxes" "$NEW/narrow"
 python review_crossings.py "$NEW/velocity/42.json" "$NEW/velocity/42.json" "$ROOT/matches/2026cagle_qm42/frames" "$NEW/short_visual/QM42-narrow.html" --extra "$NEW/narrow/42.json" --candidates "$NEW/narrow/boxes_42.json"
+python glendale_dashboard.py "$NEW/short_visual" --visual
+```
+
+## Verify weak detections against the field background
+
+The [window test](results/glendale_windows.csv) uses a linear classifier trained locally on six matches, rotating the seventh out of training. Sample a main-camera frame every second for training. Use high-scoring detector boxes with a known alliance as positive examples. Use opposite colors, nearby and random locations, and time-shifted locations away from known detections as negative examples. These training labels inherit detector errors.
+
+For each match, align eleven sampled frames to a common field view and take the median at each pixel. Compare a projected 36-inch window with this background using color, intensity, edges and foreground changes on a five-by-five grid. Search nine nearby windows for each eligible missing robot. The guide comes from a distinct unmatched position on the map. Skip the low-confidence hidden start.
+
+The model needs a score of at least 0.8, an unoccupied location and a real vH2 or Parallax robot box in the same frame. Require at least 0.30 intersection over union with the window, centers within 20 inches, no opposing detector color, and separation from accepted detections. Export the raw robot box and preserve an unknown detector color separately from the estimated alliance. The guide team is not an identity observation. Window scores are uncalibrated.
+
+The negative controls shift the requested time and detector pool together by 200 samples. Omit controls whose target is within 42 inches of an existing detection in the shifted frame. The resulting controls have smaller denominators and test background confusion only. Thresholds were selected during development on these seven matches. A clean control result cannot establish overall precision or team identity.
+
+Out of 1,366 queries, 203 passed the window screen and 39 had distinct raw detector support. Of those, 22 had no color attribution from the original detector. Shifting earlier by 40 seconds gave 31 window hits over 1,082 eligible queries. Shifting later gave 39 over 1,129. Neither control had a surviving raw box. On the held-out noisy training labels, 4,727 of 5,596 positive crops and 137 of 17,294 negative crops passed the window score threshold.
+
+Keep the 39 separate from the main benchmark. The two additions on annotated frames, QM38 frame 60 and QM52 frame 389, did not match a marked center. The existing check stayed at 162 of 168. Main coverage remains 31,204 of 34,230 with 31,243 experimental candidates. All original 33,559 boxes and all mapped positions are unchanged.
+
+Median extraction time was 14.21 seconds per match including training examples and controls. This excludes fitting and scoring and is not an integrated app runtime. Use the directories above, then copy windows/scores.csv to results/glendale_windows.csv. Run the review command for each match. The window score appears beside the detector score when stepping through recovered boxes.
+
+```sh
+python window_detector.py "$ROOT/matches" "$NEW/narrow" "$DIRECT" "$SCALES" "$NEW/lanes" "$NEW/boxes" "$VH" "$NEW/main" "$NEW/windows"
+python review_crossings.py "$NEW/starts/38.json" "$NEW/short_visual/38.json" "$ROOT/matches/2026cagle_qm38/frames" "$NEW/short_visual/QM38.html" --lanes "$NEW/lanes/38.json" --extra "$NEW/tracks/38.json" --candidates "$NEW/boxes/38.json" --windows "$NEW/windows/38.json"
 python glendale_dashboard.py "$NEW/short_visual" --visual
 ```

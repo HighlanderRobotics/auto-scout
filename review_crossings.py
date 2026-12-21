@@ -53,8 +53,13 @@ if __name__ == '__main__':
     p.add_argument('--lanes',type=Path)
     p.add_argument('--candidates',type=Path)
     p.add_argument('--extra',type=Path)
+    p.add_argument('--windows',type=Path)
     args = p.parse_args()
+    candidates = json.loads(args.candidates.read_text()) if args.candidates else {}
+    if args.windows:
+        for k,rows in json.loads(args.windows.read_text()).items():
+            candidates.setdefault(k,[]).extend(rows)
     print(build(json.loads(args.original.read_text()),json.loads(args.revised.read_text()),
                 args.folder,args.output,json.loads(args.lanes.read_text()) if args.lanes else None,
                 json.loads(args.extra.read_text()) if args.extra else None,
-                json.loads(args.candidates.read_text()) if args.candidates else None))
+                candidates))

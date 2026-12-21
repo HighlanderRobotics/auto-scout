@@ -63,7 +63,8 @@ function show(k){
  }
  for(const item of data.candidates[k]??[]){
   const card=document.createElement('article');
-  card.textContent=item.origin+' · '+item.side+' · detector score '+item.score.toFixed(2)+' · guided by estimated track '+item.guide_team;
+  const details=item.window_score==null?'':' · window score '+item.window_score.toFixed(2)+(item.detector_side==null?' · detector color unknown':'');
+  card.textContent=item.origin+' · '+item.side+' · detector score '+item.score.toFixed(2)+details+' · guided by estimated track '+item.guide_team;
   el('changes').append(card)
  }
  if(!extra.length&&!rows.length&&!data.candidates[k])el('changes').textContent='No label change on this frame.';

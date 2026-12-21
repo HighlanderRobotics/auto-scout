@@ -40,8 +40,9 @@ def combine(results):
 
 
 def row(r, label):
+    experimental = f"<td>{(r['boxes']+r['window_gain'])/r['slots']:.2%} (+{r['window_gain']})</td>" if 'window_gain' in r else ''
     return f"""<tr><th>{label}</th><td>{r['mapped']/r['slots']:.2%}</td>
-<td>+{r['hidden']}</td><td>{r['boxes']/r['slots']:.2%}</td><td>+{r['lane']}</td><td>{r['readable']:,}</td>
+<td>+{r['hidden']}</td><td>{r['boxes']/r['slots']:.2%}</td>{experimental}<td>+{r['lane']}</td><td>{r['readable']:,}</td>
 <td>{r['wrong_before']} → {r['wrong_after']}</td>
 <td>{r['unmatched']}</td><td>{r['intervals']}</td></tr>"""
 
@@ -132,6 +133,15 @@ def build(results, folder, visual=False):
                          narrow_gain=b['direct_after']-b['direct_before'],
                          narrow_camera=b['camera'],narrow_motion=b['motion'],
                          tested=b['mask34_tested'],within=b['mask34_within'])
+        if (results/'glendale_windows.csv').exists():
+            windows = read(results/'glendale_windows.csv')
+            for r in rows:
+                b = windows[r['qm']]
+                if (r['boxes']!=b['before'] or b['source_boxes']!=r['source_boxes']
+                        or b['after']!=b['before']+b['hits_0'] or b['after']>r['slots']):
+                    raise ValueError('Inconsistent window recovery')
+                r.update(window_gain=b['hits_0'],marked_gain=b['extra_marked'],center_gain=b['hits_after']-b['hits_before'],unknown_side=b['unknown_side'],
+                         shifted_early=b['hits_-200'],shifted_late=b['hits_200'])
     total = Counter()
     lines = []
     for r in rows:
@@ -150,6 +160,7 @@ def build(results, folder, visual=False):
                   rate=f"{t['wrong_after']/t['readable']:.2%}",
                   strict=f"{t['checked']:,}",before=t['before'],after=t['after'],
                   fixed=t['fixed'],added=t['introduced'])
+    values['window_header'] = '<th>With experimental<br>boxes</th>' if 'window_gain' in rows[0] else ''
     values['comparison'] = ''
     if visual:
         values['comparison'] = f"""<h2>What did the corner tracks recover?</h2>
@@ -165,6 +176,10 @@ def build(results, folder, visual=False):
         if t['rescued']:
             values['comparison'] += f"""<h2>Which detections came back?</h2>
 <p>Track guidance recovered {t['main_gain']} main and {t['corner_gain']} corner boxes already included in the candidate total. Open a replay and choose Next recovered box. The pink outline is a detector observation. The team guiding the search is an estimate.</p>"""
+        if t['window_gain']:
+            values['comparison'] += f"""<h2>What did background comparison add?</h2>
+<p>A color and motion check proposed {t['window_gain']} additional boxes. The experimental column includes them. The main candidate count excludes them. In {t['unknown_side']} cases, the original detector supplied no alliance color. The classifier was trained on the other six matches for each replay. Shifting the video test by 40 seconds in either direction yielded {t['shifted_early']} and {t['shifted_late']} additions on the eligible controls.</p>
+<p>The {t['marked_gain']} additions on annotated frames yielded {t['center_gain']} additional center matches. Choose Next recovered box to inspect the raw detector and window scores. These scores do not verify identity.</p>"""
         if (results/'glendale_corner_link.csv').exists():
             values['comparison'] += camera_comparison(results,folder)
     for k,v in values.items():
