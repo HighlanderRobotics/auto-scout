@@ -85,13 +85,14 @@ def main():
         raise RuntimeError("Incomplete QM9 output")
     result["frames"] = len(files)
     result["detections"] = sum(len(json.loads(p.read_text())["robots"]) for p in files)
-    baseline = Path("results/qm9_mps.json")
-    if baseline.exists():
-        mac = json.loads(baseline.read_text())
-        if mac["inputs"] == signature:
-            ratio = mac["seconds"]["total"] / timings["total"]
-            result["speed_relative_to_m2"] = round(ratio, 3)
-            print(f"Throughput vs Mac M2 first run: {ratio:.2f}x")
+    for suffix, label in [("", "first run"), ("_repeat", "repeat")]:
+        baseline = Path(f"results/qm9_mps{suffix}.json")
+        if baseline.exists():
+            mac = json.loads(baseline.read_text())
+            if mac["inputs"] == signature:
+                ratio = mac["seconds"]["total"] / timings["total"]
+                result["speed_relative_to_m2" + suffix] = round(ratio, 3)
+                print(f"Throughput vs Mac M2 {label}: {ratio:.2f}x")
     print(json.dumps(result, indent=2))
     (out / "timing.json").write_text(json.dumps(result, indent=2) + "\n")
 

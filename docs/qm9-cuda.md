@@ -55,15 +55,17 @@ To reproduce on an Apple Silicon Mac with the desktop environment and Swift tool
 
 ## Mac reference
 
-[Apple M2 timing JSON](../results/qm9_mps.json) records one first run including compilation of the Swift OCR helper. Compare it with your first run. The command prints the ratio of 142.363 seconds to your elapsed time. A value of 2 means twice the throughput. Treat this as a first-run comparison because setup costs vary.
+Use the [first run](../results/qm9_mps.json) for a fresh setup and the [repeat](../results/qm9_mps_repeat.json) for a run with the OCR helper already compiled. Both used fresh output directories. The command divides each Mac time by your elapsed time. A value of 2 means twice the throughput.
 
-| Stage | Seconds |
-|---|---:|
-| Tracking, bumper OCR and frozen appearance | 136.774 |
-| Team assignment | 2.794 |
-| Gap bridging | 0.992 |
-| Compact map | 1.355 |
-| Report | 0.449 |
-| **Total from elapsed clock** | **142.363** |
+| Stage | First run (s) | Repeat (s) |
+|---|---:|---:|
+| Tracking, bumper OCR and frozen appearance | 136.774 | 85.511 |
+| Team assignment | 2.794 | 1.977 |
+| Gap bridging | 0.992 | 0.612 |
+| Compact map | 1.355 | 0.648 |
+| Report | 0.449 | 0.315 |
+| **Total from elapsed clock** | **142.363** | **89.064** |
 
-The frozen encoder accounted for 53.324 seconds within the first stage. Tracking produced 5,506 detections before gap bridging. The archived QM9 run had different detections from the first frame, so the local label comparison could not score these runs against one another.
+The first run compiled the Swift OCR helper. The frozen encoder also fell from 53.324 to 24.236 seconds within the first stage. Two runs cannot isolate the effect of compilation.
+
+Both runs processed 825 frames. The local comparison found identical boxes and labels for all 5,506 detections and all 5,704 entries after gap bridging. The report JSON differed only in its predictions path. This checks repeatability. Independent identity accuracy remains unscored.
