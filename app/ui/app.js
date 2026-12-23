@@ -20,13 +20,17 @@ function dur(a, b) { if (!a) return ''; const s = Math.round((b || Date.now() / 
 // ------------------------------------------------------------ navigation
 function show(view) {
   document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === `view-${view}`));
-  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('active', b.dataset.view === view || (view === 'viewer' && b.dataset.view === 'maps') || (view === 'match' && b.dataset.view === 'scout')));
+  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('active', b.dataset.view === view || (view === 'viewer' && b.dataset.view === ($('#viewerFrame').getAttribute('src') === '/auto-paths' ? 'routes' : $('#viewerFrame').getAttribute('src')?.startsWith('/heatmaps') ? 'heatmaps' : 'maps')) || (view === 'match' && b.dataset.view === 'scout')));
   if (view === 'jobs') renderJobs();
 }
 document.querySelectorAll('nav button, [data-go]').forEach(b => b.onclick = () => show(b.dataset.view || b.dataset.go));
 
 async function refresh() {
   state = await api('/api/state');
+  const live = state.live || {};
+  $('#liveStatus').textContent = live.message ? live.message + ' · ' + live.count + ' queued from stream' : '';
+  $('#liveStop').hidden = !live.active;
+  $('#liveStart').disabled = !!live.active;
   renderMaps(); renderForm(); renderBadge();
   if ($('#view-jobs').classList.contains('active')) renderJobList();
 }
@@ -77,10 +81,10 @@ async function thumb(canvas, name) {
 }
 function openMap(m) {
   $('#viewerShare').hidden = false; $('#viewerReveal').hidden = false;
-  $('#viewerTab').onclick = () => window.open(`/runs/${encodeURIComponent(m.name)}/animation.html`, '_blank');
+  $('#viewerTab').onclick = () => window.open(`/runs/${encodeURIComponent(m.name)}/terrain.html`, '_blank');
   currentMap = m;
   $('#viewerTitle').textContent = m.name;
-  $('#viewerFrame').src = `/runs/${encodeURIComponent(m.name)}/animation.html`;
+  $('#viewerFrame').src = `/runs/${encodeURIComponent(m.name)}/terrain.html`;
   show('viewer');
 }
 $('#viewerShare').onclick = () => currentMap && share(currentMap.name);
@@ -154,7 +158,7 @@ function renderJobList() {
   for (const j of state.jobs) {
     const row = document.createElement('div');
     row.className = 'card job-row' + (j.id === selectedJob ? ' sel' : '');
-    row.innerHTML = `<b>${esc(j.name)}</b><span class="sub" style="color:var(--muted)">${ago(j.created)}</span><div class="spacer"></div>
+    row.innerHTML = `<b>${esc(j.name)}${j.meta.warning ? ' · Review OCR' : ''}</b><span class="sub" style="color:var(--muted)">${ago(j.created)}</span><div class="spacer"></div>
       <div class="bar"><i style="width:${Math.round(progress(j) * 100)}%"></i></div><span class="pill ${j.status}">${j.status}</span>`;
     row.onclick = () => { selectedJob = j.id; renderJobs(); };
     list.appendChild(row);
@@ -172,17 +176,18 @@ async function pollJob() {
   $('#jobStatus').className = `pill ${j.status}`; $('#jobStatus').textContent = j.status;
   $('#jobCancel').hidden = !(j.status === 'running' || j.status === 'queued');
   $('#jobOpen').hidden = j.status !== 'done';
-  $('#jobError').textContent = j.error || '';
-  $('#jobSteps').innerHTML = j.steps.map((s, i) => `<li class="${s.status}"><span class="dot">${s.status === 'done' ? '✓' : s.status === 'failed' ? '!' : i + 1}</span>
+  $('#jobError').textContent = j.error || j.meta.warning || '';
+  $('#jobSteps').innerHTML = j.steps.map((s, i) => `<li class="${s.status}"><span class="dot">${s.status === 'done' ? '✓' : ['failed','warning'].includes(s.status) ? '!' : i + 1}</span>
     ${esc(s.title)}<span class="time">${s.status === 'pending' ? '' : s.status === 'skipped' ? 'skipped' : dur(s.started, s.ended)}</span></li>`).join('');
   const log = $('#jobLog'), atBottom = log.scrollTop + log.clientHeight >= log.scrollHeight - 30;
   log.textContent = j.log || 'Waiting for output…';
   if (atBottom) log.scrollTop = log.scrollHeight;
   $('#jobLogReveal').onclick = () => api('/api/reveal', {path: j.log_path}).catch(e => toast(e.message));
   $('#jobCancel').onclick = async () => { await api(`/api/jobs/${j.id}/cancel`, {}); pollJob(); };
-  $('#jobOpen').textContent = j.meta.report ? 'Open report' : j.meta.kind === 'prepare' ? 'Check teams and camera' : 'Open map';
+  $('#jobOpen').textContent = j.meta.fuel ? 'Open fuel replay' : j.meta.report ? 'Open report' : j.meta.kind === 'prepare' ? 'Check teams and camera' : 'Open map';
   $('#jobOpen').onclick = async () => {
     await refresh();
+    if (j.meta.fuel) return openPage(j.name, `/runs/${encodeURIComponent(j.meta.fuel)}/index.html`);
     if (j.meta.report) return openPage(j.name, `/runs/${encodeURIComponent(j.meta.report)}/report.html`);
     if (j.meta.kind === 'prepare') return openMatch(j.meta.scout);
     const m = state.maps.find(x => x.name === j.meta.map); if (m) openMap(m);
@@ -191,7 +196,7 @@ async function pollJob() {
   if (state.jobs.find(x => x.id === j.id)?.status !== j.status) refresh();
   if (live && $('#view-jobs').classList.contains('active')) jobTimer = setTimeout(pollJob, 1500);
 }
-setInterval(() => { if (state && state.busy) refresh(); }, 5000);
+setInterval(() => { if (state && (state.busy || state.live?.active)) refresh(); }, 5000);
 
 // ------------------------------------------------------------ scout a match
 function openPage(title, url, mapName) {
@@ -202,6 +207,8 @@ function openPage(title, url, mapName) {
   $('#viewerTab').onclick = () => window.open(url, '_blank');
   show('viewer');
 }
+$('#heatLibrary').onclick = () => openPage('Robot heatmaps', '/heatmaps');
+$('#routeLibrary').onclick = () => openPage('Auto paths', '/auto-paths');
 const statusWords = {needs_calibration: 'Check teams and camera', ready: 'Ready to scout', done: 'Scouted'};
 function renderScouts() {
   const list = $('#scoutList');
@@ -214,11 +221,21 @@ function renderScouts() {
       <div class="teams-line"><span class="b">${(m.blue || []).map(esc).join(' · ')}</span> &nbsp;vs&nbsp; <span class="r">${(m.red || []).map(esc).join(' · ')}</span></div>
       <span class="pill ${job ? 'running' : m.status === 'done' ? 'done' : 'queued'}">${job ? 'working…' : esc(statusWords[m.status] || m.status)}</span>
       <div class="row-actions">${m.report ? '<button class="primary" data-a="report">Open report</button>' : ''}${m.map ? '<button class="ghost" data-a="map">Path map</button>' : ''}
+      ${m.legacy_fuel && !m.fuel ? '<button class="ghost" data-a="legacy">Air replay</button>' : ''}
+      ${m.fuel ? '<button class="ghost" data-a="replay">Fuel replay</button>' : m.can_track_fuel && !job ? '<button class="ghost" data-a="fuel">Track fuel · full field</button>' : ''}
       ${!m.report && !job ? '<button class="ghost" data-a="setup">Continue setup</button>' : ''}${job ? '<button class="ghost" data-a="job">Progress</button>' : ''}</div>`;
-    el.onclick = e => {
+    el.onclick = async e => {
       const a = e.target.closest('[data-a]')?.dataset.a || (m.report ? 'report' : job ? 'job' : 'setup');
       if (a === 'report') openPage(m.title || m.name, `/runs/${encodeURIComponent(m.report)}/report.html`);
-      else if (a === 'map') openPage(`${m.title || m.name} · path map`, `/runs/${encodeURIComponent(m.map)}/animation.html`, m.map);
+      else if (a === 'legacy') openPage(m.title || m.name, `/runs/${encodeURIComponent(m.legacy_fuel)}/index.html`);
+      else if (a === 'replay') openPage(m.title || m.name, `/runs/${encodeURIComponent(m.fuel)}/index.html`);
+      else if (a === 'fuel') {
+        try {
+          const result = await api(`/api/scout/${encodeURIComponent(m.name)}/fuel`, {});
+          selectedJob = result.id; await refresh(); show('jobs');
+        } catch (err) { toast(err.message); }
+      }
+      else if (a === 'map') openPage(`${m.title || m.name} · path map`, `/runs/${encodeURIComponent(m.map)}/terrain.html`, m.map);
       else if (a === 'job') { selectedJob = job.id; show('jobs'); }
       else openMatch(m.name);
     };
@@ -258,6 +275,7 @@ function watchPrepare(jobId, name) {
 const cal = {name: null, detail: null, img: new Image(), frameIdx: 0, points: {}, skipped: new Set(), cur: 0, mouse: null, showFit: false, fitImg: new Image()};
 async function openMatch(name) {
   cal.name = name; cal.points = {}; cal.skipped = new Set(); cal.cur = 0; cal.frameIdx = 0; cal.showFit = false; $('#lmCheck').checked = false;
+  resetStarts();
   const d = cal.detail = await api(`/api/scout/${encodeURIComponent(name)}`);
   $('#mTitle').textContent = d.meta.title || name;
   $('#mSub').textContent = `Auto starts at ${d.meta.auto_start}s of the video · ${d.meta.frame_count} frames at 5 fps · ${d.meta.source}`;
@@ -350,12 +368,65 @@ $('#mReuseBtn').onclick = async () => {
   nextLandmark(); renderLm(); $('#lmCheck').checked = true; cal.showFit = true; drawCal();
   toast('Calibration reused. Check that the drawn field lines up with the real one before starting.', 6000);
 };
+let starts = {}, openingImage = null;
+function resetStarts() {
+  starts = {}; openingImage = null;
+  $('#startPanel').open = false;
+  $('#startHint').textContent = '';
+  $('#startFrame').getContext('2d').clearRect(0, 0, 1920, 1080);
+}
+function drawStarts() {
+  const chosen = $('#startTeam').value;
+  const roster = [...document.querySelectorAll('.team')].filter(e => /^[0-9]{1,5}$/.test(e.value.trim()));
+  $('#startTeam').replaceChildren(...roster.map(e => {
+    const team = e.value.trim();
+    return new Option(e.dataset.side + ' · ' + team + (starts[team] ? ' ✓' : ''), team);
+  }));
+  if (roster.some(e => e.value.trim() === chosen)) $('#startTeam').value = chosen;
+  if (!openingImage?.naturalWidth) return;
+  const ctx = $('#startFrame').getContext('2d');
+  ctx.drawImage(openingImage, 0, 0, 1920, 1080);
+  for (const e of roster) {
+    const team = e.value.trim();
+    if (!starts[team]) continue;
+    const [x,y] = starts[team];
+    ctx.fillStyle = e.dataset.side === 'blue' ? '#60a5fa' : '#fb7185';
+    ctx.strokeStyle = '#071423'; ctx.lineWidth = 5; ctx.font = 'bold 26px system-ui';
+    ctx.beginPath(); ctx.arc(x,y,10,0,Math.PI*2); ctx.stroke(); ctx.fill();
+    ctx.strokeText(team,x+14,y+8); ctx.fillText(team,x+14,y+8);
+  }
+  $('#startHint').textContent = Object.keys(starts).length + ' starting points set for this match';
+}
+$('#startPanel').ontoggle = () => {
+  if (!$('#startPanel').open) return;
+  if (!openingImage) {
+    const img = openingImage = new Image();
+    img.onload = () => { if (img === openingImage) drawStarts(); };
+    img.onerror = () => { if (img === openingImage) $('#startHint').textContent = 'Opening frame unavailable. Leave the points unset.'; };
+    img.src = '/matches/' + encodeURIComponent(cal.name) + '/frames/f_0000.jpg';
+  }
+  drawStarts();
+};
+document.querySelectorAll('.team').forEach(e => e.addEventListener('input', () => {
+  const valid = [...document.querySelectorAll('.team')].map(t => t.value.trim());
+  for (const team of Object.keys(starts)) if (!valid.includes(team)) delete starts[team];
+  drawStarts();
+}));
+$('#startFrame').onclick = e => {
+  const team = $('#startTeam').value;
+  if (!team || !openingImage?.naturalWidth) return;
+  const box = e.currentTarget.getBoundingClientRect();
+  starts[team] = [Math.floor(1920*(e.clientX-box.left)/box.width), Math.floor(1080*(e.clientY-box.top)/box.height)];
+  drawStarts();
+};
+$('#clearStart').onclick = () => { delete starts[$('#startTeam').value]; drawStarts(); };
+$('#clearStarts').onclick = () => { starts = {}; drawStarts(); };
 $('#mStart').onclick = async () => {
   $('#mError').textContent = '';
   const blue = [...document.querySelectorAll('.team[data-side=blue]')].map(e => e.value.trim());
   const red = [...document.querySelectorAll('.team[data-side=red]')].map(e => e.value.trim());
   try {
-    const job = await api(`/api/scout/${encodeURIComponent(cal.name)}/start`, {blue, red, naming: $('#mNaming').value});
+    const job = await api(`/api/scout/${encodeURIComponent(cal.name)}/start`, {blue, red, start_pixels: starts, naming: $('#mNaming').value});
     selectedJob = job.id; await refresh(); show('jobs');
   } catch (e) { $('#mError').textContent = e.message; }
 };
@@ -376,12 +447,12 @@ function updateSelection() {
   const count = selectedMatches().length;
   $('#eventStart').disabled = !count || !$('#eventCal').value || preview.free < 2;
   $('#eventStart').textContent = 'Scout ' + count + ' selected';
-  const estimate = Math.ceil(count * 0.75);
+  const estimate = Math.ceil(count * ($('#eventCompact').checked ? 0.02 : 1));
   $('#eventSpace').textContent = preview.free + ' GiB free · roughly ' + estimate +
-    ' GiB needed based on Glendale QM8. ' + (estimate + 2 > preview.free ? 'Choose fewer matches or free space. ' : '') +
+    ' GiB retained, plus temporary working space. ' + (estimate + 2 > preview.free ? 'Choose fewer matches or free space. ' : '') +
     'Each new match requires at least 2 GiB free to start.';
 }
-$('#eventRows').onchange = $('#eventCal').onchange = updateSelection;
+$('#eventCompact').onchange = $('#eventRows').onchange = $('#eventCal').onchange = updateSelection;
 for (const id of ['eventAll', 'eventNone']) {
   $('#' + id).onclick = () => {
     document.querySelectorAll('#eventRows input:enabled').forEach(el => el.checked = id === 'eventAll');
@@ -411,10 +482,25 @@ $('#eventForm').onsubmit = async e => {
   } catch (err) { $('#eventError').textContent = err.message; }
   finally { $('#previewEvent').disabled = false; }
 };
+$('#liveStart').onclick = async () => {
+  if (!preview) return;
+  $('#liveStart').disabled = true;
+  $('#eventError').textContent = '';
+  try {
+    await api('/api/live/start', {...preview.body, digest: preview.digest, url: $('#liveUrl').value,
+      calibration: $('#eventCal').value, naming: $('#eventNaming').value, compact: $('#eventCompact').checked});
+    await refresh();
+  } catch (err) { $('#eventError').textContent = err.message; $('#liveStart').disabled = false; }
+};
+$('#liveStop').onclick = async () => {
+  try { await api('/api/live/stop', {}); await refresh(); }
+  catch (err) { toast(err.message); }
+};
 $('#eventStart').onclick = async () => {
   $('#eventStart').disabled = true;
   try {
-    const batch = await api('/api/event/start', {...preview.body, digest: preview.digest, selected: selectedMatches(),
+    const batch = await api('/api/event/start', {...preview.body, digest: preview.digest,
+      compact: $('#eventCompact').checked, selected: selectedMatches(),
       calibration: $('#eventCal').value, naming: $('#eventNaming').value});
     resetPreview();
     selectedJob = batch.first;
@@ -435,13 +521,22 @@ function renderBatches() {
     const row = document.createElement('div');
     row.className = 'inline';
     row.textContent = event + ' · ' + ['done','running','queued','failed','cancelled'].map(s => n(s) + ' ' + s).join(' · ');
-    if (n('queued')) {
-      const stop = document.createElement('button');
-      stop.className = 'ghost';
-      stop.textContent = 'Cancel waiting matches';
-      stop.onclick = async () => { await api('/api/event/cancel', {event}); await refresh(); };
-      row.append(stop);
+    function control(action, label) {
+      const button = document.createElement('button');
+      button.className = 'ghost';
+      button.textContent = label;
+      button.onclick = async () => {
+        try { await api('/api/event/' + action, {event}); await refresh(); }
+        catch (e) { toast(e.message); }
+      };
+      row.append(button);
     }
+    if (state.paused.includes(event)) {
+      row.append(' · Paused after current step ');
+      control('resume', 'Resume');
+    } else if (n('running') || n('queued')) control('pause', 'Pause after step');
+    if (n('failed')) control('restart', 'Retry failed');
+    if (n('queued')) control('cancel', 'Cancel waiting matches');
     box.append(row);
   }
 }

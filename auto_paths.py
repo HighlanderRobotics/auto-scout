@@ -164,7 +164,7 @@ def field_frame(tracks, current, duration, approximate, max_gap=.6, elements=Non
         points = [p for p in track["points"] if p["t"] <= current + 1e-6]
         for a,b in zip(points,points[1:]):
             if connected(a,b,max_gap): draw.line((*xy(a),*xy(b)),fill=rgb,width=3)
-            elif named and 0 < b["t"]-a["t"] <= 2 and math.hypot(b["x"]-a["x"],b["y"]-a["y"]) <= 20*(b["t"]-a["t"]):
+            elif named and (a.get("estimated") or b.get("estimated")) and 0 < b["t"]-a["t"] <= max_gap:
                 start,end=xy(a),xy(b)
                 for i in range(0,20,2):
                     segment=[start[k]+(end[k]-start[k])*f/20 for f in (i,i+1) for k in (0,1)]
@@ -183,6 +183,8 @@ def render_animation(data, out):
     (out/"paths.json").write_text(json.dumps(data,indent=2)+"\n")
     template=(ROOT/"auto_paths_viewer.html").read_text()
     (out/"animation.html").write_text(template.replace("__PATH_DATA__",json.dumps(data).replace("<","\\u003c")))
+    if data.get("compact"):
+        return
     writer=imageio_ffmpeg.write_frames(str(out/"paths.mp4"),(960,540),fps=data["fps"],codec="libx264",
                 pix_fmt_in="rgb24",pix_fmt_out="yuv420p",macro_block_size=2,ffmpeg_log_level="error")
     next(writer)
@@ -319,6 +321,12 @@ def main():
         if device == "auto":
             device = "mps" if torch.backends.mps.is_available() else ("0" if torch.cuda.is_available() else "cpu")
         model=YOLO(str(args.weights))
+        if np.allclose(calibration.get("field_inches", [0, 0]), (_L, _W), atol=1):
+            from field_guard import FieldGuard
+            # Anonymous clips can begin in mid-match. Apply only the field and shape checks.
+            guard = FieldGuard(calibration, matrix, args.fps, opening=False)
+            model.add_callback("on_predict_postprocess_end",
+                               lambda p: guard.filter_result(p.results[0], index, calibration["crop"]))
         tracker=args.out/"bytetrack.yaml"
         high_threshold=calibration.get('track_high_thresh',.3)
         new_threshold=calibration.get('new_track_thresh',.4)

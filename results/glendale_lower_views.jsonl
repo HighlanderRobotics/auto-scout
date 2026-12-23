@@ -1,0 +1,7 @@
+{"qm": 38, "cameras": [{"pairs": 274, "accepted": true, "tested": 90, "near": 89, "median": 8.2, "added": 2}, {"pairs": 0, "accepted": false, "added": 0}], "before": 4292, "after": 4292}
+{"qm": 42, "cameras": [{"pairs": 298, "accepted": true, "tested": 86, "near": 86, "median": 6.2, "added": 17}, {"pairs": 155, "accepted": false, "tested": 10, "near": 6, "median": 10.4, "added": 0}], "before": 4534, "after": 4568}
+{"qm": 50, "cameras": [{"pairs": 274, "accepted": true, "tested": 75, "near": 73, "median": 6.3, "added": 2}, {"pairs": 163, "accepted": true, "tested": 18, "near": 18, "median": 6.2, "added": 0}], "before": 4408, "after": 4408}
+{"qm": 52, "cameras": [{"pairs": 254, "accepted": true, "tested": 100, "near": 100, "median": 6.9, "added": 1}, {"pairs": 273, "accepted": true, "tested": 65, "near": 65, "median": 2.4, "added": 0}], "before": 4705, "after": 4705}
+{"qm": 57, "cameras": [{"pairs": 165, "accepted": false, "tested": 5, "near": 5, "median": 6.4, "added": 0}, {"pairs": 126, "accepted": false, "tested": 9, "near": 9, "median": 7.9, "added": 0}], "before": 3674, "after": 3674}
+{"qm": 61, "cameras": [{"pairs": 136, "accepted": true, "tested": 39, "near": 38, "median": 9.6, "added": 3}, {"pairs": 103, "accepted": true, "tested": 36, "near": 36, "median": 6.4, "added": 0}], "before": 3485, "after": 3486}
+{"qm": 69, "cameras": [{"pairs": 176, "accepted": false, "added": 0}, {"pairs": 30, "accepted": false, "added": 0}], "before": 4175, "after": 4175}

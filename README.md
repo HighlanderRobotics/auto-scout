@@ -34,15 +34,80 @@ Vision readers. See [local test setup](DETAILS.md#continuous-integration).
 
 ## Desktop app
 
+### Compare autonomous routes
+
+Open **Auto paths** in the sidebar, select an event and team, and use the
+20-second playback slider. The selected match is teal. Other paths show how
+closely that team repeated the route. Select a pattern to compare only those
+matches. A star marks its representative recording. **Review** shows paths
+that lack reliable coverage. Select a match to see the reason.
+
+Select a timestamped action to see its location. Near and far refer to the
+camera. The driver view rotates both alliances to a common frame. **Same
+sequence across event** compares usable paths from any team with matching
+steps regardless of timing. **Shoot?** flags possible scoring after a stop,
+using only alliance scoreboard changes. Another robot may have scored.
+Use **Full replay** for teleop and **JSON** for the reconstructed coordinates.
+
+The library reads completed reports named with 2026 TBA match keys, including
+retry folders, without reprocessing video. For a standalone viewer, CSV and
+JSON with normalized positions, run
+`.venv/bin/python auto_routes.py --runs runs --event 2026cagle --out runs/glendale-autos`.
+[Grouping rules and limitations](DETAILS.md#autonomous-route-library)
+
+### Starting positions and people near the field
+
+New calibrated 2026 scouting jobs automatically check the two alliance starting
+lines during the opening frames. For a single match, expand **Team starting
+points** after checking the roster. Select a team and click the bottom center
+of its visible bumper in the opening frame. Leave uncertain robots unset.
+Points apply only to this match. Tournament and live jobs need no extra clicks.
+
+The field filter screens out distant off-field detections, unusually upright
+shapes and narrow foreground boxes before tracking. Existing reports and
+cached tracks stay unchanged. [Filter details and limitations](DETAILS.md#field-filter)
+
+### Scout a live broadcast
+
+Open **Scout a match → Scout a tournament or livestream**. Preview a 2026
+TBA schedule, select a saved calibration for this camera, paste a public
+YouTube Live watch link and click **Start capture** before autonomous starts.
+Use Fast naming and compact storage for long events. The reader needs a
+continuous H.264 HLS feed with the California-style top scoreboard and
+English qualification labels. Install FFmpeg, the video dependencies in
+`requirements-data.txt`, local OCR and the native Lovat service.
+
+Capture watches all scheduled qualifications, including matches without
+archived videos. It queues each clip after play ends. The Jobs list shows
+processing progress. **Stop capture** discards the partial match and lets
+queued matches finish. Pausing Jobs leaves capture running. Keep the app
+open and restart capture manually after a disconnect. Playoffs and mid-match
+joins need archived clips. [Detection and recovery](DETAILS.md#live-capture)
+
 ### Scout a tournament
 
-Open **Scout a match → Scout a tournament**. Enter a 2026 TBA event key and
+Open **Scout a match → Scout a tournament or livestream**. Enter a 2026 TBA event key and
 preview its matches. Supply a TBA event matches JSON export, save one under
 `runs/events/2026cagle.json` for Glendale, or launch with `TBA_AUTH_KEY` set.
 Choose a camera calibrated on one match from the same broadcast and a naming
 mode. All available matches start selected. Clear the selection to try a small
-batch first. Check storage before starting and keep the app open. Follow progress
-under **Jobs**. [Tournament details](DETAILS.md#tournament-scouting)
+batch first. Compact storage keeps reports and interactive paths while removing
+generated working files after verification. Under **Jobs**, pause after a step,
+resume or retry failures. Reopening restores unfinished matches paused.
+
+Install the video downloader with its default dependencies from `requirements-data.txt`.
+Interrupted transfers can retry automatically. Use **Jobs** to retry remaining failures.
+
+For overnight runs on macOS keep the lid open, power connected and the app
+running. Active tournament steps prevent idle sleep. Choose a clicked camera
+with saved frames from the same event. The app adjusts for broadcast shifts
+and flags uncertain alignment for review. Use Fast naming and compact storage
+when throughput matters. [Replay results](DETAILS.md#glendale-qm12-performance-replay)
+
+Every scouting run uses the local Lovat OCR service to read fuel and points.
+See [required native dependencies](DETAILS.md#lovat-fuel-ocr-and-score-comparisons).
+Reports show those readings separately from TBA and flag possible defense
+intervals from opposing robot paths. [Tournament details](DETAILS.md#tournament-scouting)
 
 
 **Auto Scout** is a desktop app for making and viewing the 2D auto-path maps without the terminal.
@@ -130,10 +195,48 @@ For the 2D autonomous map with these names (all six teams; the old map showed fo
 before drawing the map: Einstein 595 -> 644 correct boxes, still 0 wrong.
 Field positions use a seven-landmark camera calibration matched to the REBUILT manual field sizes
 (check image: `docs/images/einstein_calibration_v2.jpg`).
-Turn on **Guess hidden path** next to Smoothing to see a dotted best guess of where a robot went while it
-was out of sight (display only).
+**Extended coverage** in match and tournament scouting uses the robot gallery and rechecks unused detector boxes. With the optional [CrabBots weights](DETAILS.md#extended-coverage), it also runs a second detector on every frame. Open a team's coverage bar to review a gap. Select Tracker only to inspect the original assignments.
+
+Across seven Glendale matches, the second detector raised candidate coverage from 72.94% to 87.54% after screening for clutter. The map covered 92.03% with the main camera and 93.83% with [lower-camera recovery](DETAILS.md#lower-camera-recovery), including estimated identities and motion. With [continuity repair](DETAILS.md#continuity-repair), coverage reached 95.16% overall and 96.29% during teleop. Five of seven matches reached 95%. Select Tracker only to inspect original names. These percentages measure availability. They do not establish identity accuracy. The second pass took a median 226 seconds on the test Mac. The default naming mode is unchanged.
+
+[Glendale detector benchmark](DETAILS.md#glendale-detector-comparison) compares the current detector, both CrabBots detectors and a second pass on incomplete frames. This experiment measures box coverage before tracking, with a separate visual check.
+
+For match and tournament scouting, **Fast + targeted search and robot gallery** uses frozen naming and up to 48 native-resolution crops per match. Install the optional [CrabBots encoder as described here](DETAILS.md#selective-recovery) for the strongest tested mode. Otherwise the gallery uses ResNet18. Across seven Glendale replays, coverage including estimates rose from 80.38% to 81.82% with the CrabBots model. One match supplied most of the gain.
+
+For team maps, **Hidden paths** offers three views. **Tracker only** shows
+direct tracked detections. **All detected boxes** adds lower-confidence
+recoveries supported by motion between two sightings. **Terrain estimates**
+also fills feasible gaps. Opening an old replay screens unsupported recoveries
+in memory. Rerunning the pipeline is required to recompute team identities. Dashed lines and hollow markers show feasible movement through
+trenches, across bumps and around hubs and towers between sightings at most
+five seconds apart. [Offline path smoothing](DETAILS.md#offline-path-smoothing) uses earlier and later motion and can join gaps up to ten seconds when repeated unnamed detections support the path. Those points remain estimates. The app rebuilds saved team maps on demand. Previously
+exported files stay unchanged. See [tracking tests](DETAILS.md#tracking-recovery) and [terrain validation](DETAILS.md#terrain-reconstruction).
 
 Details, commands for a new match, and all scores: [DETAILS.md](DETAILS.md#consistent-team-identity-2026-12-12).
+
+## Tournament heatmaps
+
+Open **Heatmaps** to see where robots spend time. Choose an event and team,
+then select a match for the individual path. Use **Path** or **Both** and
+enable **Include estimated positions** to see hidden travel in orange.
+The page checks for new maps every 30 seconds while open and playback is
+paused. Switch between auto, teleop and the full match, hover over a location
+to see total seconds, or export the current selection as PNG or CSV.
+
+For a standalone interactive copy, run
+`.venv/bin/python heatmaps.py --runs runs --event 2026cagle --out runs/glendale-heatmaps.html`.
+[Coverage and weighting](DETAILS.md#tournament-heatmaps)
+
+## Full-field fuel replay
+
+Choose **Track fuel · full field** on a calibrated match with the original video.
+Open **Fuel replay** to see stationary, rolling and airborne candidates. Select a
+ball to isolate its track, step through frames, or choose a team to review its
+next possible launch. The chart marks activity near the hubs. If matching
+counter OCR exists, the panel estimates a share of credited fuel and shows
+the unresolved remainder. These estimates are experimental. The tool runs
+on demand and leaves official scores, reports and tournament jobs alone.
+Keep the video for playback. [Method and Glendale tests](DETAILS.md#full-field-fuel-replay)
 
 ## Hybrid shooting pilot
 
@@ -397,3 +500,9 @@ directly from one marked frame; use 6–8 visible landmarks when possible.
 
 Open `runs/my_landmark_labels/label_landmarks.html`. The exported
 `landmark_labels.json` is reusable labeling data for that camera setup.
+
+### Review a second camera
+
+Run `.venv/bin/python merge_angles.py webcast.mp4 phone.mov --output dual.mp4` to synchronize two recordings with shared sound. The side-by-side video keeps the webcast audio. See [timing checks and limitations](DETAILS.md#second-camera-replay).
+
+For synchronized 5 Hz detections from two calibrated cameras, [field fusion](DETAILS.md#two-camera-field-tracking) exports named positions and runs optional simulated camera outages.

@@ -766,7 +766,347 @@ A separate CPU RapidOCR check on 16 one-second Glendale QM8 overlay frames recov
 both rosters on all 16 and both scores on 10. The 360-crop sample yielded 66 distinct
 roster hits after retry. This check does not measure accuracy or RTX performance.
 
+## Autonomous route library
+
+The app serves /auto-paths from auto_routes.py and auto_routes.html. It selects
+one report per 2026 event and TBA match key, preferring the most recently
+modified attempt. The viewer recomputes on opening. Individual reports created
+after this change also store auto.standardized on each robot.
+
+The 100 samples cover [0,20) seconds at 5 Hz. Positions are inches from the
+team's wall and driver-left rail. Red coordinates rotate by 180 degrees.
+An isolated spike is dropped when both jumps exceed 50 inches and the two
+neighbors are at most 60 inches apart. The terrain planner fills feasible
+bounded gaps. Estimated ticks never increase coverage or pairwise overlap.
+The displayed path breaks at unsupported gaps and when a straight segment
+between resampled estimates would cut an obstacle.
+
+The opening lane uses at least two plausible samples in the first second.
+Three consecutive samples beyond the neutral edge of the hub plus six inches
+count as a neutral visit. Three back inside the alliance zone count as a
+return. A missing exit lane stays unknown. The camera sequence names crossings
+by near/far. The standard sequence uses driver left/right for comparisons.
+Each crossing requires sightings on both sides of a 24-inch band centered
+on the hub line. Tildes indicate estimated crossings. Dip means a sustained
+neutral visit. Depot means visiting within 52 inches of the wall and within
+36 inches of the depot centerline. Neither establishes intake. Shoot? needs
+arrival from over 40 inches away, five measured samples within a 24-inch
+spread at home away from the depot and tower, and an alliance score rise
+within two seconds supported by adjacent overlay readings in timeline.json.
+No individual points are assigned. Partners or penalties can cause false
+positives. Stationary preloads and shooting on the move may be missed.
+
+Grouping requires at least 60 original samples, a usable start and finish,
+no gap beyond three seconds, no remaining short implausible jumps and no
+excursion beyond midfield by over 50 inches. Each new route joins the closest
+compatible group in match order. Every pair must agree on lane and motion
+type and have at least 50 shared ticks, median offset at most 48 inches and
+90th percentile at most 95 inches. The most central actual path represents
+the group. Pattern numbers are local to the team, sorted by frequency, and
+can change as more matches arrive.
+
+Glendale replay used 73 older reports with 438 robot appearances. 140 passed
+the grouping checks. Of 74 groups, 24 contain multiple matches across 20 teams.
+The remaining 298 appearances need review, including 63 with no auto path.
+This sample favors visible home-zone routes and does not validate the identity
+of the robots. Earlier reports do not gain the new field filter retroactively.
+
+## Tournament heatmaps
+
+The Heatmaps page at /heatmaps reads /api/heatmaps and refreshes every
+30 seconds between playbacks. It uses team paths in TBA-keyed 2026 map
+folders, with one readable attempt per scheduled match, newest first.
+A revision check avoids transferring unchanged data. Per-run conversions
+are cached in memory by path, modification time and size. Reopen the app
+if only a supporting calibration or prediction folder changes. The command
+in README creates a standalone snapshot with no server dependency.
+
+Heat is cumulative robot-seconds inside a 24-inch radius on a two-inch
+grid. The color maximum is local to the selection. Comparing two exports
+requires reading their legends. Sample weights use the recorded frame
+rate. At most one point per tick earns time, prioritizing direct, recovered
+and then estimated positions. Extra vertices keep the path around obstacles
+without extra occupancy. Unknown time is the recorded duration less all
+three categories, including any categories currently switched off. Red
+paths rotate 180 degrees in the own-wall view. The broadcast view keeps
+blue at left. Full match includes the three seconds between auto and teleop.
+
+The Glendale snapshot contains 73 matches, 438 roster appearances and 37
+teams. Six auto-only maps (QM7–12) were expanded from existing full-match
+predictions and calibration after checking the start and roster. The
+original maps are untouched. Team 8033 in QM71 had 125.4 seconds tracked,
+14.8 recovered, 10.6 estimated and 12.2 unknown. These durations describe
+coverage. The heatmap cannot confirm robot identity or defensive intent.
+
+## Full-field fuel replay
+
+Run `.venv/bin/python fuel_tracks.py matches/2026cagle_qm12b --out runs/2026cagle_qm12b_balls`.
+Supply `--ocr path/to/lovat.json` if the raw overlay counter file is elsewhere.
+The app uses a separate _balls directory and preserves previous _fuel exports.
+Replay requires video.mp4 at its original relative path. The app does not
+enable this stage by default in tournament runs.
+
+The tracker samples at 30 Hz across the field-camera band, y=142 through
+849 in a normalized 1920 × 1080 image. For touching yellow regions it finds
+separated distance-transform peaks. Field calibration bounds floor candidates.
+Camera shifts are compensated during matching and reversed for display.
+Minimum-cost one-to-one assignment balances motion prediction, size and
+skips. A track needs three sightings. Misses are tolerated for two frames.
+Mutually unique floor fragments can reconnect across up to 15 sample steps
+for nearly stationary endpoints and six for moving endpoints. No unseen
+coordinates are drawn. Counts include false positives and miss hidden or
+inseparable balls. IDs identify fragments and can change at crossings.
+
+In flights.json, tracks[].spans stores inclusive [first, last, x, y] intervals
+of identical measured pixels. Frames start at zero at auto start. Flights
+reference track IDs and contain fitted arc samples, possible hub approaches
+and nullable launch records. The gates in hubs are in stabilized pixels.
+Add the per-frame shifts for the overlay. Early rising arcs are extrapolated
+up to 11 samples back toward the upper parts of detected robot boxes.
+Low-quality fits, competing candidates, opposite-alliance approaches and
+missing evidence leave the source unresolved. Retry folders must match
+source, auto offset and both rosters. Only direct robot detections are used.
+These are association hypotheses, especially if a robot was missed.
+
+Counter files need a matching broadcast ID. For each alliance use consecutive
+readable fuel counter changes no more than four seconds apart. Skip decreases,
+recoveries below a prior peak and changes above 20 fuel/s. Allow two seconds
+between approach and count. Divide each accepted increase equally across
+approaches in its interval, capped at one per track approach. Credit only
+linked launches. Leave excess counter increases and shares without a source
+unresolved. Missing intervals are excluded. This is bookkeeping and cannot
+confirm individual scores. No scout reports or learned scoring model enter it.
+
+| Glendale full match | Median candidates per frame | Flight segments | Approaches | Possible robot links on approaches | Estimated linked / covered fuel |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| QM12b | 213 | 986 | 658 | 215 | 80.8 / 464 |
+| QM42 | 180 | 609 | 369 | 117 | 38.8 / 396 |
+
+Both tests covered 4,890 samples from the original broadcast. The QM12b
+counter file came from a separate OCR run on the same video. QM42 used
+the matching retry's detections and counters. Reconnection joined 6,359
+and 5,252 fragments respectively. There is no individual fuel answer key.
+These quantities measure output and coverage only. Tests exercise touching
+balls, stationary and rolling tracks, camera shifts, crossing arcs, missing
+frames, source ambiguity and counter corrections.
+
+## Airborne fuel replay
+
+Historical flight-only baseline from commit 9359818 follows. Use the
+full-field command above for current results.
+
+Run `.venv/bin/python fuel_tracks.py matches/2026cagle_qm12b --out runs/2026cagle_qm12b_fuel`
+from an installation with match.json, calibration.json and video.mp4. The
+desktop match card runs the same step in the job queue. The replay reads
+the existing video through a relative link. Compact runs without the video
+cannot run this step. No extra video copy, model weights or service calls
+are required.
+
+The tracker samples 30 Hz from auto start in a normalized 1920 × 1080 view.
+The two hub gates are approximate. Their centers are projected from the
+field plane and shifted up by 1.55 projected hub widths. Yellow components
+in the airborne band are associated one-to-one using predicted position,
+apparent size and an unmatched option. Established tracks can skip two
+samples. A linear horizontal and quadratic vertical fit must span at least
+six sample intervals and 36 vertical pixels, with positive downward
+acceleration and at most seven pixels RMS residual. A descending observation
+in a gate counts once per track. Crossings can fragment or exchange IDs.
+Camera changes invalidate the fixed gates. The detector does not follow
+carpet fuel or establish a shooter, a made shot or an active hub.
+
+In flights.json, start is the video offset in seconds and fps is the sampling
+rate. Each flight contains inclusive start and end sample indexes, measured
+points [sample, x, y], fit_error_px, and nullable side and approach index.
+Track IDs are one-based array positions. Gaps contain no synthetic points.
+
+| Glendale replay | Flight tracks | Blue / red approaches | Final blue / red fuel OCR | Runtime |
+| --- | ---: | ---: | ---: | ---: |
+| QM12b | 864 | 353 / 146 | 259 / 205 | 65.8 s |
+| QM42 | 328 | 212 / 12 | 325 / 71 | 70.6 s |
+
+Both local 163-second runs overlapped in time. Counter readings came from
+the same video IDs and were used only for comparison. For each alliance,
+compare approach counts in successive five-second windows to the change in
+the cumulative fuel counter two seconds later. Interpolate endpoints only
+with a reading within one second and skip decreases or jumps of 70 or more.
+The pooled Pearson correlations were 0.64 across 64 windows in QM12 and
+0.65 across 56 in QM42. These development checks measure timing agreement.
+They cannot measure individual ball recall or scoring precision. Robot
+identity references do not contain ball labels.
+
+## Tracking recovery
+
+The named tracker projects the bottom of each robot box through the calibrated
+camera, including frame-specific corrections. Steps above 210 inches/s plus
+23 inches of slack break tracks and prevent impossible reassociations.
+A large departure from recent velocity at short, regular intervals splits a
+possible handoff for independent naming. The same name can survive a real
+turn. Frozen appearance also uses up to one readable example per second
+per team, comparing the three closest views. Hidden reads stay out of the
+gallery. The optimizer omits nonpositive alternatives since unknown earns
+zero and never blocks another assignment.
+
+Gap recovery checks every step including re-entry. Travel, size change and
+deviation from the endpoint chord reduce a chain's score. If teams contest
+a box within 0.12 average score, both chains are withheld. Missing calibration
+keeps the original pixel-based recovery. In old team maps the replay keeps
+the longest physically feasible subset of recovered boxes between direct
+sightings and uses detector confidence to break ties. Raw frame records,
+original files and saved scouting reports remain unchanged. This screen
+removed 4,037 of 18,894 recovery points in 73 Glendale maps and kept all
+219,935 direct tracker positions. A recovered detection still has uncertain
+identity. No extra positions are given to a robot before or after sightings.
+
+### Replay checks
+
+Run `.venv/bin/python evaluate_bridges.py --root . --event 2026cagle` on a
+working directory containing matches and runs. This compares pixel and field
+recovery on identical cached candidates with the same field filter. Of 73
+maps, 67 had aligned raw detections for replay. Each one-second test hides
+the four interior boxes of an uninterrupted track and returns overlapping
+raw detections to the candidate pool. A hit requires IoU of at least 0.5
+with the held-out box. Other tracked robots remain occupied. Natural gaps
+are evaluated separately. The jump test checks the same limit the algorithm
+enforces, so zero jumps is a consistency check.
+
+| Method | Masked hits / 135,092 | Wrong box | No match | Natural boxes added | Excessive steps |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Pixel baseline | 131,101 | 1,911 | 2,080 | 19,057 | 4,372 / 25,061 |
+| Calibrated recovery | 132,553 | 23 | 2,516 | 13,035 | 0 / 18,380 |
+
+For team identity, run evaluate_identity_holdout.py with four time blocks and
+the default 0.8 confidence threshold. Compare the same inputs at commit
+390046c and this revision. Counts below give correct / wrong / unknown.
+Frozen used Glendale QM7 and QM8 plus Canadian Championship SF4M1, SF7M1
+and SF11M1. Trained used Glendale QM9–12 (QM12b replay).
+
+| Cached appearance | Previous | Updated |
+| --- | ---: | ---: |
+| Frozen | 1,932 / 41 / 52 | 1,938 / 34 / 53 |
+| Trained | 1,381 / 38 / 40 | 1,409 / 10 / 40 |
+| Combined | 3,313 / 79 / 92 | 3,347 / 44 / 93 |
+
+The entire trained gain comes from 28 reads in one QM9 window where two
+unseeded teammates had tied appearance scores. A different tie resolution
+can reverse it. These are development checks against OCR and existing tracks.
+Readability, correlated frames and tuning on this set limit generalization.
+The Einstein reference frames were unavailable. No new answer-key score
+is claimed. With all reads visible, compare_runs.py --local on QM7, QM8,
+QM9 and SF7M1 found 20,228 unchanged labels, 57 changes of team, 17 newly
+named and 71 newly unknown. These counts measure stability only.
+
+## Terrain reconstruction
+
+New named maps and /runs/<map>/terrain.html or terrain.json use terrain.py.
+Saved paths stay on disk unchanged when opening a replay. The model uses
+the [2026 field diagram](https://firstfrc.blob.core.windows.net/frc2026/Manual/2026GameManual.pdf#page=21)
+with approximate rectangular obstacles, 15 inches of robot clearance and
+a 180 in/s speed limit. Bump distance costs 1.35 times flat travel. A blocked
+chord triggers a search around hub and tower corners, with a preference for
+matching entry and exit headings. These are modeling assumptions. Other
+robots, robot height and exact dynamics are unknown. The result is retrospective
+and needs two sightings at most five seconds apart. Each inserted point
+carries estimated, method, gap_s and source_ids. The output includes detour
+vertices in addition to regular samples. Positions before the first sighting
+and after the last remain unknown.
+
+Run `.venv/bin/python evaluate_terrain.py --event 2026cagle` to mask complete
+5 Hz intervals from saved team maps. The check uses the middle sample
+(0.4 s for the one-second interval), through the first 159 s. It excludes
+previously marked estimates. All 73 Glendale replays passed obstacle checks
+for segments involving inserted samples, including 1,350 detour points.
+
+| Gap | Accepted / eligible | Median error | 90th percentile |
+| --- | --- | --- | --- |
+| 1 s | 35,546 / 38,743 | 4.5 in | 17.1 in |
+| 2 s | 15,188 / 16,588 | 9.8 in | 41.0 in |
+| 4 s | 5,625 / 6,197 | 15.8 in | 70.1 in |
+
+These errors measure agreement with existing tracks on visible stretches.
+True occlusions may be harder. Tracking errors, including identity swaps
+and earlier tracker repairs, remain possible. The test does not measure shot
+accuracy or validate individual defense assignments.
+
+## Field filter
+
+[2026 game manual, G303](https://firstfrc.blob.core.windows.net/frc2026/Manual/HTML/2026GameManual.htm)
+places bumpers across each alliance starting line. It does not prescribe a
+team-specific lane. On calibrated 651.2 by 317.7 inch cameras, field_guard.py
+projects the bottom midpoint through the frame-adjusted homography. For the
+first 0.6 seconds a candidate must lie within 65 + 180t inches of either
+estimated center line, 143.6 inches from the alliance wall. This is a tolerant
+heuristic for timing and perspective error. The solver also penalizes the wrong
+alliance start for up to 1.5 seconds. Optional start_pixels map roster strings to
+opening-frame [x,y] bumper contacts in 1920 by 1080 pixels. Their relative
+position evidence fades to zero after one second. Anonymous map clips can
+begin in mid-match and omit opening constraints.
+
+The detector callback removes boxes beyond the walls by 12 inches (30 inches
+at the far rail), boxes taller than twice their width and head-sized boxes near
+the camera at either end. The last check requires a projected horizontal span
+under 20 inches and height at least 95% of width. Gap recovery applies the same
+checks. Counts are in detector.field_rejections in tracklets.json. Rerun in a
+fresh folder to apply the filter. The model weights are unchanged.
+
+Glendale development replay covered 313,133 tracked boxes from 71 matches.
+23,847 were filtered, including 19,230 outside, 3,975 narrow, 557 upright and
+85 implausible starts. All 36,756 boxes with an exact roster OCR read at
+confidence 0.9 or above survived. Of 415 early reads, 413 received an opposing
+alliance penalty and none a penalty for the read alliance. Re-solving six
+cached runs gave identical opening OCR agreement counts (21 agreements and
+one unknown in each version). These reads also influence the solver.
+
+For a separate diagnostic, Apple Vision scanned two sideline crops every
+20th frame on 11 available recordings. Of 2,511 sampled boxes in 462 frames,
+22 overlapped a detected person (confidence at least 0.5) across more than 65%
+of the box. The original geometry pass missed all 22. The narrow-box rule
+removed 15, heavily concentrated in QM42. This is a development sample used
+to choose that rule. Overlap can include an occluded robot, and an unusually
+thin real robot can be filtered. No person recognition runs in production.
+
+## Live capture
+
+`live_scout.py` resolves a public YouTube Live watch URL with yt-dlp, then
+uses FFmpeg to copy video into temporary MPEG-TS segments. The local overlay
+reader checks closed segments at 1 Hz. A candidate needs a countdown through
+19 to 12, at least two teleop clock readings in the first 34 seconds, a
+repeated qualification label and two numbers seen twice on each alliance
+matching the schedule. A missing overlay leaves the monitor waiting.
+Capture keeps roughly 64 seconds between matches. A clip starts at a keyframe
+up to 15 seconds before auto and extends at least four seconds past play.
+Use a feed with frequent keyframes and stable timestamps. A partial match
+or camera switch can leave a gap in coverage.
+
+Only one capture runs at a time. The preview supplies the roster snapshot.
+Archive selection boxes apply only to archive jobs. Completed and queued
+matches are skipped. Accepted clips enter `runs/live` with random names.
+Their queue entries survive restart paused, while the connection itself ends.
+Compact mode removes the clip after verified report creation. Capture stops
+below 2 GiB free. Processing competes with capture for CPU, so check the
+backlog. Signed stream URLs stay out of the saved job and application logs.
+
 ## Tournament scouting
+
+The 2026 California Lovat reader tries the original layout plus three
+alternate right edges on the first two red roster boxes. Each layout needs
+the same six unique teams and title on two frames. Local replay of Glendale
+QM38, 42, 50, 52, 57, 61 and 69 recovered both fuel channels in all seven.
+The middle box lost four pixels at 1280 width. QM50 also needed six pixels
+removed from the first box. A remaining identity rejection leaves a warning
+on the job and report, retains working files and continues tracking without
+attaching unverified fuel. A contradictory alliance roster still stops the job.
+
+QM1 had no readable clock, score pair or complete roster across 214 samples.
+Preparation distinguishes this from an ambiguous countdown before tracking.
+A retry can copy a prior video with matching saved name, YouTube URL and
+sufficient duration into a fresh attempt. Technical logs are expandable.
+
+Video preparation makes one fresh downloader attempt after 20 seconds for
+transient HTTP or connection failures. Sign-in prompts stop that job immediately.
+For manual recovery, place a complete MP4 in `runs/event-downloads/<YouTube ID>.mp4`
+before retrying. A canonical YouTube watch URL with that ID consumes the file
+after a duration check. The file moves into the match and follows compact
+cleanup rules, so stage a copy if you need to keep the original.
 
 The desktop preview accepts a TBA v3 event matches array. A chosen file takes
 precedence over `runs/events/EVENT.json`, followed by a live request using the
@@ -782,18 +1122,144 @@ fewer than two matches on either side stops that job for review. Missing reads
 fall back to TBA. Camera changes need manual review. One failed match does not
 stop the rest. Cancel waiting matches under Jobs to let the current match finish.
 
-Queue state lives in memory. After quitting, preview again to rebuild the queue.
-Completed reports are skipped by match name or canonical YouTube URL, including
-renamed runs. An interrupted run stays in place and a new attempt starts from
-video preparation under a fresh `_retryN` name. No automatic deletion occurs.
-The storage estimate uses 0.75 GiB per match from a Glendale QM8 run. Video
-length and output sizes vary. Each job checks for 2 GiB free before preparation.
-This check cannot guarantee enough room to finish a download.
+### Overnight runs and camera alignment
 
-A dry run with the 74-match 2026 Glendale export recognized six existing reports,
-including a renamed QM12, planned 68 jobs and excluded all 68 from a second
-submission. This exercised scheduling with the worker disabled. It did not
-download the event or measure full-event tracking accuracy.
+On macOS each active tournament subprocess gets an idle-sleep assertion via
+`caffeinate -i -w PID`. It is released between steps, on cancellation and while
+waiting on pause. Use power, leave the lid open and keep the app running.
+Sleep prevention does not handle closed lids, shutdowns or network failures.
+
+For the same broadcast, select a clicked calibration with a retained reference
+frame. The app compares 110 × 80 grayscale patches around field landmarks every
+25 frames. At least four well-separated landmarks must agree on a translation
+and at least half the sampled frames must align. The saved matrix uses the first
+aligned frame. Later offsets interpolate between samples for both path maps and
+reports. This only handles translation. A changed zoom or viewpoint may require
+new clicks. Low agreement stops that match for review. Standalone calibration
+files without a reference frame retain their fixed mapping.
+
+With Glendale QM8 as the reference, the median first-frame landmark differences
+against existing manual clicks were 2.3, 2.7, 3.1, 2.0 and 3.3 pixels on QM7,
+9, 10, 11 and 12 respectively. These compare camera alignment only.
+
+### Glendale QM12 performance replay
+
+These are separate Apple Silicon timings with saved local inputs. No download,
+training or end-to-end tournament time is included.
+
+| Stage | Previous | Updated | Check |
+| --- | ---: | ---: | --- |
+| Coarse overlay OCR plus Lovat | 104.4 s | 49.7 s | Same 214 parsed overlay rows, final counters and red +15 at 0:22 |
+| Bumper OCR and appearance input preparation | 44.7 s | 27.5 s | Identical hashes for 3,080 evidence records and 2,328 appearance crops |
+| Gap bridging on saved predictions | 23.5 s | 1.1 s | All 825 output frame files identical, 293 boxes added |
+
+On large California videos, the first overlay decode also prepares a losslessly
+encoded 1 Hz scoreboard band for Lovat, padded to retain the original geometry.
+The original video remains available for fallback. The native paired read count
+changed from 110 to 106. Including the independent overlay, usable blue/red
+pairs changed from 143/152 to 143/155. The sample does not establish event-wide
+accuracy. The temporary stream is checked against source size and modification
+time and removed after successful extraction.
+
+Robot crops use an ordered worker pool and a 96 MiB compressed spool which can
+spill to disk. Appearance inputs reuse those frame decodes up to 384 MiB.
+Larger batches use the previous separate pass. Training brightness transforms
+use a 256-value lookup table. Detector candidates are captured before ByteTrack
+and reused for gap filling when the model hash, crop, frame directory, input
+size and confidence bounds agree. Use fresh run directories when replacing
+frame contents in place. `gap_bridge.py --redetect` forces another detector pass.
+
+### Compact storage and restart
+
+Tournament jobs default to compact storage in the desktop form. This keeps the
+interactive full-match map, positions, scouting report, calibration, evidence,
+predictions and timelines. It skips exported videos and GIFs. After verifying
+the source URL, roster, report, map and any requested Lovat output, the job
+deletes its downloaded video, generated frame and bumper JPEGs, training weights
+and embedding cache. Only a newly reserved tournament attempt qualifies.
+Existing runs, failed attempts and single-match jobs are left intact.
+To render a labeled video later, retrieve the original footage again.
+
+Jobs → Pause after step waits for the current pipeline step. Resume continues
+the queue. A local checkpoint in `runs/tournament-queue.json` records inputs.
+Reopening the app restores unfinished matches paused. Interrupted or failed
+matches start from preparation in fresh folders. Retry failed requeues those
+jobs during a session. Cancel waiting matches removes waiting jobs. A failure
+never triggers cleanup. Below 2 GiB free the next job fails before download and
+pauses its event. Free space and retry. Large videos or repeated failures can
+still exhaust storage.
+
+A dry run restored 68 Glendale jobs paused. A disposable QM11 replay using saved
+detections retained 11.23 MiB after cleanup, including both prediction folders,
+the full-match map and OCR data. At that size 68 matches would retain about
+0.75 GiB. The UI budgets roughly 20 MiB per match plus temporary working space.
+Actual disk use varies by footage. This was not a full event run.
+
+### Lovat fuel OCR and score comparisons
+
+Single-match and tournament scouting automatically run Lovat OCR before tracking.
+The integration needs a local Lovat worker checkout with the Rust service (tested
+at 311cd406), Rust, pkg-config, FFmpeg development libraries, ffmpeg, ffprobe
+and Tesseract with English data. From the worker directory run
+`cargo build --release --locked --manifest-path ocr-service/Cargo.toml`.
+Copy the compiled `ocr-service/target/release/lovat-ocr-service` and
+`config/scoreboard-2026-casnf.json` into Auto Scout's `bin/lovat/`.
+They are local dependencies and are excluded from this repository.
+
+The app starts a temporary loopback service with a random credential, streams
+the same match video and closes the service. Inputs over 96 MiB get a temporary
+720p copy. The reader checks the overlay title and six team numbers. A
+mismatched layout or missing channels fails that job and preserves the input.
+The output is raw alliance counter data in `lovat.json`. It does not perform
+Lovat's downstream fusion, upload to Lovat or estimate individual robot fuel.
+
+The 2026 California template adds two score crops. The reader records both
+alliances’ total points and fuel counts. The app also retains the independent
+overlay readings. Each report includes raw observations in `lovat.json` and
+a `scoreboard.csv` row per elapsed game second. Missing readings stay empty.
+Times refer to displayed game clocks, with a three-second pause after auto.
+The last paired overlay score uses the legacy `score.*_final` field. Video
+values may freeze at zero. Official results are separate and never fill OCR gaps.
+
+The app expects TBA breakdowns from the tournament schedule or an exact video
+and roster match in a single-match offline event cache. No Lovat scouting
+reports, role estimates or individual point allocations enter this calculation.
+For a given alliance, subtract counted fuel from displayed points. Prefer
+simultaneous native readings and use overlay totals where native scores are
+missing or disagree by 100 or more. The raw CSV retains both sources.
+Candidate non-fuel levels are multiples of five from zero through 200, supported
+by three paired seconds within five seconds. Ignore the held final clock for
+timing. Reversals remain visible as corrections. Only assign likely foul
+credits when the changes agree with the official foul budget, there are no
+official adjustments, and the observation gap is at most five seconds.
+Tower windows (through second 26 and from second 133) are ambiguous when
+TBA records a climb in that phase. A matching isolated change is a possible
+climb. Missing late awards remain untimed. A timestamp indicates when points
+appeared on screen. Neither the infraction time nor the offending robot is known.
+
+Glendale QM7–12 replay used saved raw OCR for QM7–11 and a new native run for
+QM12. QM8 red gained five at 1:51, QM9 blue gained five at 1:32 and five at
+0:10, and QM12 red gained fifteen at 0:22. The temporary five-point increase
+for QM8 blue reversed at 0:22. QM7 blue's ten endgame tower points were absent
+from the frozen display. This checks consistency against TBA totals, which
+also constrain classification. It does not independently validate timestamps.
+
+### Possible defense
+
+At 5 Hz the report requires at least three samples in a second with the robot
+on the opposing half and within 60 inches of an opponent. Exactly one opponent
+must meet this threshold and persist for two or more consecutive seconds.
+Intervals are half-open seconds from auto start. Reports retain target,
+duration, visible seconds and simultaneous visibility of all rivals. Traffic,
+inferred positions and identity errors can create false positives. The rule
+misses midfield defense and occlusions. It cannot estimate points prevented.
+
+On Glendale QM7–12, 35 of 36 robot appearances had a strict defense-role
+majority from at least two scouting sources. A five-second threshold matched
+five of eight positive and 27 of 27 negative votes. Against majority timer
+labels (including camping and excluding ties), only 40 of 156 positive seconds
+were detected, with 30 additional positives. This is a small exploratory
+comparison against fallible scout reports. Treat the intervals as review cues.
 
 ## Continuous integration
 
@@ -1503,7 +1969,7 @@ jumped from 4414 onto 2046 (1 wrong). 2046's trip under the near blue trench at 
 1.9 s now draw through the trench instead of over the bump. Robots behind a hub are still hidden from
 this camera, so which far lane they took stays a guess.
 
-**Guess hidden path: Off / On** (next to Smoothing) draws a best guess of where a robot drove while
+For legacy maps without terrain reconstruction, **Guess hidden path: Off / On** (next to Smoothing) draws a best guess of where a robot drove while
 it was out of sight, between its last sighting and its reappearance. It is a cubic Hermite curve
 that leaves along the robot's heading over its last 0.6 s and arrives along its heading over its
 first 0.6 s after reappearing; speeds are capped at 40 field units/s, tangents at the larger of the
@@ -1847,6 +2313,12 @@ Everything in a Lovat report is built from three inputs:
 
 | Run | Model | Changes | Correct names | Boxes in the right place | Cost per frame | Cost per match (840 frames) |
 |---|---|---|---|---|---|---|
+| [Continuity repair](#continuity-repair) | Rejoin detector fragments and repair short jumps | Seven full replays | 33,559 original boxes, 4,518 of 4,872 masked positions within 1 m | 95.16% map coverage, 96.29% teleop | $0 API | Under 0.2 s per replay for refinement |
+| [Lower-camera recovery](#lower-camera-recovery) | Extended coverage + far-side bumper estimates | Seven full replays | 33,559 source boxes and all prior positions unchanged | 93.83% map coverage, 95.33% teleop | $0 API | 12–15 s per match for separate frame reads |
+| [Extended coverage](#extended-coverage) | Local detector + CrabBots vH2 + gallery | 5,705 frames from seven Glendale qualifications | 33,559 original boxes preserved | 87.54% candidate slots and 92.03% map including estimates | $0 API | median 225.7 s added detector time |
+| [Glendale detectors](#glendale-detector-comparison) | Current + selective CrabBots vH2 | 285 sampled frames, no interpolation | Team identities not evaluated | 99 of 104 visible centers matched, 90.06% candidate slots | $0 API | median projected 344 s total |
+| [Glendale selective](#selective-recovery) | 48 crops + CrabBots appearance v2 | Seven full maps | 33,559 input box labels unchanged | 81.82% including estimates vs 80.38% | $0 API | 9.09 s median warm CPU extraction |
+| [Glendale map v3](#offline-path-smoothing) | Banded motion smoother and constrained paths | Cached 5 Hz maps | 311,901 input box labels unchanged | 81.49% including estimates, 70.89% with named boxes only | $0 API | $0 API, median added 52 ms |
 | answer key | Opus 5.5, effort medium | two images | 100% | 100% | $0.021 | about $18 |
 | consistent ids v1 (local_robot_v1) | Local tracklets + per-match appearance + global solver | `consistent_ids.py`; bumper OCR/color; no Claude needed | Clip: 595 correct, 0 wrong, 30 unknown, 94 no box; same 100 frames 82% vs previous best 65%; full-match hold-out 360/10/22 | Detector unchanged | $0 API | $0 API; 93% of full-match boxes named, all six teams |
 | consistent ids v1 + gap bridge | Fill 0.3-4 s gaps with low-confidence detections (speed, overlap and bumper-color checks) | `gap_bridge.py` | Clip: 644 correct, 0 wrong, 30 unknown, 45 no box, 0 switches | Detector unchanged | $0 API | $0 API; robots under trenches now on the map |
@@ -2069,3 +2541,221 @@ separate-match testing and rejection of uncertain fits are still required before
 connecting predictions to automatic calibration. `compare_runs.py` requires robot
 identities and cannot score this six-class landmark task; no robot-answer-key score
 or field-position accuracy is claimed. Training results are pending.
+
+### Second camera replay
+
+Run `.venv/bin/python merge_angles.py primary.mp4 secondary.mov` for a timing report, or add `--output dual.mp4` for a 2560×720, 30 fps H.264 replay. Requires FFmpeg, NumPy and SciPy. Use match clips, since memory scales with duration. Only the first audio track from the primary recording is included. Check the video before sharing, since both camera views are visible.
+
+Secondary time equals primary time plus the reported offset. For example, +37.78 trims 37.78 seconds from the secondary recording. A negative shift trims the primary. The shorter remaining picture determines the end with normal continuous audio. A manually verified `--offset SECONDS` bypasses audio analysis for silent recordings.
+
+The estimator cross-correlates changes in normalized log spectra at 10 ms intervals. It requires 12 seconds of overlap, a global peak at least eight standard deviations above the mean, and agreement within 50 ms from at least two thirds of the independently searched sections. Section strength is a peak z-score, not a probability. Edits, camera latency and clock drift can still cause visual misalignment. Check motion at both ends. This tool keeps camera coordinates separate and does not triangulate robot positions.
+
+| Recording | Shared audio | Section offsets | Agreement |
+| --- | ---: | ---: | ---: |
+| 2026 MTTD Q24 webcast and opposite sideline | 170.4 s | +37.78 to +37.79 s | 6/6 |
+
+This measures synchronization only. There is no labeled two-camera trajectory reference for this match.
+
+### Two-camera field tracking
+
+Run `.venv/bin/python field_fusion.py INPUT INPUT/sightings.csv INPUT/calibration.json NEW_OUTPUT --test-gaps` on aligned 5 Hz samples. This offline research tool expects detections and accepted bumper reads prepared separately.
+
+* The calibration JSON has `start` (time of sample zero in seconds), `begin` inclusive and `end` exclusive in replay seconds, and two `cameras` in front, phone order. Each has a directory `name`, a 3×3 `matrix` mapping full-frame pixels to inches (blue wall x=0, far broadcast rail y=0), and optional `exclude` rectangles [left, top, right, bottom] for the bottom center of static false positives. Convert percent-based matrices to inches before use.
+* Each camera directory contains det.jsonl with one JSON list per frame, including empty lists. Each detection supplies `box` [left, top, right, bottom], `c` detector confidence, `color` alliance and `share` color fraction. Sightings CSV starts with a header followed by replay seconds, secondary seconds, team, front box, phone box. Boxes are JSON arrays matching detections exactly, or blank.
+* At each tick, associate same-color observations within 34 inches one-to-one and average by confidence. Link fragments by motion with at most one missing tick. Transfer names up to two seconds in either direction, skipping ambiguous ties. tracks.csv includes only detection-backed positions. Look at source, fragment and anchor distance before interpreting a path. A zero anchor distance means a direct number read.
+* checks.csv hides two-second blocks of OCR from both cameras, keeping the boxes. Each reference is the average of the available OCR-identified projections. Optional occlusions.csv and blackouts.csv mask one frame and five frames respectively, rotating through five phases in each direction. Helper OCR is hidden during each gap. Score against the removed view's projected box. Single-view recovery uses interpolation between named endpoints. Combined recovery prefers an available detection and falls back to interpolation. Blank errors mean no estimate.
+
+| MTTD Q24, replay 4–167 s | Broadcast wide | Phone | Combined |
+| --- | ---: | ---: | ---: |
+| Named samples out of 4,890 possible | 294 | 583 | 884 |
+| Withheld identities within 30 inches out of 251 | 37 | 187 | 209 |
+
+The union of the independently named samples contained 819 distinct team-times. With both outage directions pooled, the one-second test recovered 142/263 within 30 inches using one camera and 190/263 with fusion. For single missing frames both recovered 224/263. On 143 one-second cases where both returned a position, median discrepancy from the hidden view was 1.4 inches for interpolation and 8.1 for fusion. These are consistency checks against noisy camera projections, not ground truth. The same team-time can be tested in both directions. All 12 simultaneous exact number matches were for 5924. Two of six robots lacked usable reads. Fixed calibrations, partial occlusion, color errors and identity switches limit generalization.
+
+### Offline path smoothing
+
+Inspired by [CrabBots Scout](https://scout.crabbots.com/how-it-works.html), v3 uses a low-cost approximation of offline tracking. It reuses saved field coordinates. No extra video decoding, neural inference or OCR is involved. It only affects estimated paths.
+
+On regular frame grids, path_completion.py solves a banded least-squares problem for each team's full trajectory with a penalty on acceleration. This uses future and past positions like a fixed-interval Kalman smoother. For gaps up to 10 seconds, a projected anonymous box must be within 32 inches of the prediction, at least 26 inches from existing observations, have confidence ≥0.55 and beat the next eligible team by over 18 inches. Ties between boxes abstain. A directed graph selects the most supported feasible chain between named endpoints. Repeated detections from the same anonymous track are required. Each leg retains the five-second terrain limit. A second smoothing pass updates direct interpolations only when within 24 inches of the original estimate and compliant with terrain and speed limits. Irregular grids use the original planner. All additions are flagged estimated. There is no live extrapolation.
+
+Run `.venv/bin/python evaluate_completion.py "/path/to/runs" new.csv` with a fresh output name. [Per-match replay](results/glendale_completion_v3.csv) covers 67 Glendale qualifications with 815 frames each, counting all six roster slots including one absent track in QM48. Of 327,630 team samples, 232,255 had named box support including accepted bridges. Covered samples rose from 266,435 to 266,986. The 935 anonymous estimates include replacements for previously interpolated positions. Sixteen matches gained coverage and none lost it. compare_runs.compare_local verified unchanged raw inputs. Median reconstruction took 24.72 ms before and 78.61 ms after, with a median paired increase of 51.7 ms and 95th percentile of 93.2 ms. This excludes loading, imports, rendering and all upstream steps.
+
+Masking seconds [9,11) every 20 seconds across all teams removed 21,334 named non-bridge samples. Among 18,858 positions available from both versions, mean error fell from 13.98 to 13.41 inches and agreement within one meter rose from 92.70% to 93.59%. Restoring the hidden boxes with synthetic anonymous track IDs gave 14,104 matching assignments out of 14,146 attempts. This test assumes consistent short tracklets. The source tracker is a proxy reference and can be wrong. Neither that agreement nor the coverage gain measures true identity accuracy in natural occlusions.
+
+### Selective recovery
+
+Choose **Fast + targeted search and robot gallery** when scouting a match or tournament. The option adds a map pass before frame cleanup. For an existing set of predictions with the original full frames, add `--selective 2026cagle_qm69 --tile-budget 48 --appearance-weights runs/crabbots/appearance-v2/best.pt` to identity_paths.py with the original match start and a fresh output folder. The key selects the event and qualification number. Other keys use only their own match. Set the budget to zero to disable tile searches. A model still loads for the gallery.
+
+The 960-pixel full-field detector stays unchanged. Up to 48 native 320 × 320 windows target consecutive samples near the edges of long gaps. The pass rejects clipped boxes, duplicates and candidates too far from the expected position. Motion, team appearance and available bumper color constrain acceptance. The gallery samples at most 16 high-confidence detections per team and five crops per unknown track. Only named tracker boxes enter future galleries. Files under runs/appearance_gallery are separated by event and encoder. Earlier qualifications contribute the latest available gallery per team.
+
+The optional [CrabBots appearance-v2 checkpoint](https://huggingface.co/CrabbotsAI/CrabbotsScout/tree/340fade9975522ab60ca78cf984bc0b077bf72a3/appearance-v2) is AGPL-3.0. Place the downloaded best.pt at runs/crabbots/appearance-v2/best.pt. The tested SHA-256 is `8dd7c76dd2df037bd5087bd40dd41560ec2309ec64ca9dfe543cf39512221cc5`. Weights stay outside git. The loader reads a tensor state dictionary with weights_only enabled. Input is a 128-pixel square with 6% crop padding. We pool mean and max trunk features once, omitting mirror inference and per-match fitting. Without that file the app uses ImageNet ResNet18 and a separate gallery.
+
+For a team with sparse original sightings and no current gallery, prior-only assignments require repeated agreeing bumper colors, both partners visible at the same time on multiple samples, and high previous appearance similarity. A repeated opposing roster read blocks that track. Conflicts on multiple tracks suppress all prior-only assignments for that team. Missing OCR files disable the fallback. These checks were added after the initial QM61 pass picked up several 6036 reads on proposed Team 4 tracks. All new points remain estimates. They cannot rename the original detector output or alter scout report scoring.
+
+Reproduce from an archive with the original Glendale qualification frame folders and matching retry2 prediction folders. Run from the repository in the vision environment.
+
+```sh
+.venv/bin/python evaluate_selective.py "/path/to/Auto Scout" runs/selective_new --appearance-weights runs/crabbots/appearance-v2/best.pt --budget 48
+```
+
+The evaluator checks the original start and frame rate. It scores all six team slots at each 5 Hz sample, excludes extra terrain vertices, and calls compare_runs.compare_local to verify original labels and boxes. The gallery, tiles_only and no_history columns disable high-resolution search, unknown track recovery and previous-match examples respectively during assignment. All use appearance verification. Only the combined path was timed. Read, detect and encode are seconds after model warmup. Solver time, imports, model initialization, original tracking and rendering are excluded. The first half of selected named crops supplies a separate check against two later crop groups per qualifying team. This is a consistency check against existing labels. It does not validate real hidden identities, and the external encoder's training overlap with Glendale is unknown.
+
+The seven available full matches with preserved 1080p frames were QM38, 42, 50, 52, 57, 61 and 69. These are development replays, with thresholds and budgets adjusted using the same sample.
+
+| Map mode | Covered samples of 34,230 | Coverage |
+|---|---:|---:|
+| Original tracker and accepted bridges | 23,575 | 68.87% |
+| Previous terrain and smoother estimates included | 27,513 | 80.38% |
+| 48 tiles with appearance verification | 27,704 | 80.93% |
+| Gallery on previously unnamed tracks | 27,842 | 81.34% |
+| 48 tiles and gallery without previous qualifications | 27,731 | 81.01% |
+| [48 tiles and event gallery](results/glendale_selective_48.csv) | 28,007 | 81.82% |
+| [96 tiles and event gallery](results/glendale_selective_96.csv) | 28,012 | 81.83% |
+| [96 tiles and generic ResNet18](results/glendale_generic_96.csv) | 27,612 | 80.67% |
+
+The 48-tile run used 336 windows, produced 139 candidate boxes and retained 55 tile and 255 gallery estimates. Gains also include terrain interpolation. Some estimates replace earlier estimates. The warm CPU extraction median was 9.09 seconds (7.02–18.79), compared with 12.95 seconds at 96 tiles. The 96-tile comparison used cached feature vectors and applied color checks from the same original frames separately. Generic and CrabBots 96-tile frame reading used different concurrency. Avoid comparing their timing directly. In the 48-tile run 60 of 80 held-back appearance groups were accepted, all agreeing with the tracker. The other 20 abstained. This test excludes the prior-only fallback.
+
+Of the 494 net additional samples, 334 came from QM69, including 277 for Team 4. This identity has no surviving named box anchor and is especially uncertain. Removing QM69 gives 81.77% before and 82.31% after. Inspect prior-only tracks before relying on them for robot scoring or defense. No ground-truth increase in identity accuracy is claimed.
+
+### Glendale detector comparison
+
+The [CrabBots model card](https://huggingface.co/CrabbotsAI/CrabbotsScout/tree/340fade9975522ab60ca78cf984bc0b077bf72a3) describes YOLO11s vA0 and YOLO11m vH2. Download detector-vA0/best.pt and detector-vH2/best.pt as vA0.pt and vH2.pt in a local weights directory. The benchmark verifies the two AGPL-3.0 checkpoints against that revision. They are not distributed in git.
+
+Run in a vision environment with the original Glendale archive. Use fresh output directories. No hosted inference or paid labels are needed.
+
+```sh
+.venv/bin/python benchmark_crabbots.py "$ARCHIVE" "$WEIGHTS" runs/crab_new
+.venv/bin/python score_crabbots.py "$ARCHIVE" runs/crab_new
+.venv/bin/python detector_deadlines.py "$ARCHIVE" runs/crab_new/summary.csv runs/crab_new/windows.csv
+.venv/bin/python replay_crabbots.py "$ARCHIVE" "$WEIGHTS" runs/crab_new_qm50 --qm 50
+```
+
+**Detector measurement.** The 285 sampled frames are spaced four seconds apart with a staggered phase across the seven surviving Glendale frame folders. All methods used the same calibrated field crop, Metal GPU, batches of four and field validity filters. The original model is temporal_multicamera_v1 at 960. CrabBots detectors ran at 1280, with a 960 ablation for vA0. Separate bumper boxes are excluded. Three empty vH2 results after a QM69 NMS timeout were rerun individually and their measured retry inference added. The scripts now retry empty frames automatically.
+
+[Per-match results](results/glendale_crabbots_detectors.csv) use 0.30 confidence unless marked low (0.10, also the app's intake threshold before tracking). Slots are distinct projected candidate boxes capped at six, and at three per side for classifiers that supply alliance color. This proxy can overcount people or duplicate robots. The fusion variant uses confidence-weighted coordinates without test-time augmentation. The rescue variants retain local boxes and run an extra detector only for incomplete frames. They reject overlapping or nearby duplicates. No interpolation, gallery or terrain estimates enter the counts. Raw candidate coverage does not measure named tracks.
+
+**Cross-checks.** compare_runs.iou suppresses duplicates, and one-to-one IoU ≥0.5 matching checks against archived named tracker boxes. That reference favors the incumbent and misses difficult robots. A separate visual spot check marked [104 apparent robot centers](results/glendale_visible_centers.json) in three frames per match at sample indices 3, 18 and 35 before comparing predicted centers. The coordinates use a half-scale view of original rows 280–719. Matching uses a 22-pixel radius and one-to-one assignment. These rough annotations are uncertain for cut-off or overlapping robots. They do not independently verify identities or precision. The external training set may include these matches.
+
+**Timing.** [Deadline estimates](results/glendale_detector_deadlines.csv) combine seven-stage times from 67 completed app logs with the average sampled detector-time difference scaled to 825 frames. For selective search, each match's supplemental inference cost is scaled by its fraction of incomplete local frames. These projections assume all other stages cost the same. Video availability, queue delays and altered downstream OCR work can consume additional time. Seven runs reused existing video. The interval between TBA actual starts approximates end-to-end spacing for equal match lengths. Exclude the last qualification and three gaps longer than 15 minutes, leaving 63 ordinary intervals. Nothing here changes production tracking.
+
+| Method | Projected candidate slots | Visual centers matched | Median projected job | Within interval |
+|---|---:|---:|---:|---:|
+| Current at 0.30 | 80.64% | 91/104 | 169 s logged | 63/63 |
+| vA0 | 79.01% | 93/104 | 230 s | 63/63 |
+| vH2 | 86.43% | 100/104 | 431 s | 57/63 |
+| vA0 + vH2 | 86.78% | 100/104 | 516 s | 45/63 |
+| Current with selective vH2 | 90.06% | 99/104 | 344 s | 63/63 |
+
+At 0.10 the local model filled 94.44% of slots but proposed 121 capped boxes on the spot check with only 93 matched to the 104 centers. The selective method proposed 111 with 99 matches. Unmatched proposals are not confirmed false positives. The 90% target for correct direct sightings across all six slots remains unproven.
+
+**Full QM50 replay.** [Measured supplemental run](results/glendale_qm50_detector.log) used 539 of 825 prepared frames, including the post-match tail. It loaded vH2, read candidate frames and ran the detector in 140.12 seconds on the Mac GPU. On the 815 match frames at 5 Hz, the saved local candidates at 0.30 filled 3,993 of 4,890 slots. The extra vH2 detections at the same threshold raised that to 4,444. The old job took 199 seconds with a cached video, so adding this pass gives about 339 seconds against the 473-second actual start interval to QM51. The remaining 134 seconds would have to absorb video delay and any extra downstream work. Only the added detector pass ran anew. Neither the 90.88% count nor the time estimate verifies a live named-track result.
+
+## Extended coverage
+
+Choose **Extended coverage** for a single match or tournament. It applies the 48-tile gallery pass, recovers spare boxes and estimates short gaps. Install the optional [CrabBots checkpoints](https://huggingface.co/CrabbotsAI/CrabbotsScout/tree/340fade9975522ab60ca78cf984bc0b077bf72a3) in the app's runs folder. Weights are AGPL-3.0 and excluded from git.
+
+* `crabbots/appearance-v2/best.pt` enables the CrabBots gallery and the missing-teammate check. Without it, selective search falls back to ResNet18.
+* `crabbots/detector-vH2/best.pt` enables every-frame 1280-pixel inference. Its SHA-256 must match `benchmark_crabbots.HASHES`. Without it the recovery stage uses the existing detections. Inference resumes in complete chunks of 32 frames. Use a fresh run when replacing a source video.
+* For the CLI, add `--selective 2026cagle_qm61 --appearance-weights runs/crabbots/appearance-v2/best.pt --recover-coverage --vh2-weights runs/crabbots/detector-vH2/best.pt` to the full-match identity_paths.py command. Use the correct match key, original start time and standard 15-inch offset.
+
+The map keeps original frame labels. The interactive timeline separates named points, inferred identities, motion estimates and missing positions. Use Tracker only for original names without prior bridges. The map's before value measures coverage immediately before box recovery, after gallery processing. The archived baseline below precedes both passes.
+
+### Evidence and limits
+
+The recovery pass projects boxes onto the field, removes duplicates and rejects inconsistent size, color, travel or repeated bumper reads. Neighboring samples support weak detections. Track assignment grows from either direction. An isolated assignment by exclusion requires two already identified teammates, a previously established target and local support. A disputed team number can move only when a missing teammate has a previous gallery, a strong similarity advantage and at least 20 conflicting samples on at least three independent tracks. In QM61 this moved 508 positions from 6036 to 4 as **estimated** identities. The app quarantines the disputed gallery and retains the previous labels in original_points.
+
+Terrain estimates can join sightings up to five seconds apart. A longer gap up to ten seconds needs three quiet observations on each side, endpoints within 15 inches, a clear path and no nearby conflict in the input map. [Stationary validation](results/glendale_stationary.csv) found 21,735 of 22,172 eligible hidden samples within one meter at ten seconds. Two archived matches gained 67 samples from this rule. Predictions beyond an open edge stop after 0.4 seconds moving or one second stopped.
+
+[Seven full replays](results/glendale_dense.csv) cover every available archived Glendale frame folder, 815 samples each at 5 Hz. Six slots per frame include occluded and potentially absent robots. Candidate counts require detector boxes, remove duplicates, cap each known color at three and cap each frame at six. This stricter field filter differs from the earlier sparse benchmark. False positives can still fill slots.
+
+| Measurement | Local | With vH2 |
+|---|---:|---:|
+| Candidate slots out of 34,230 | 24,969 | 29,966 |
+| Frames with six candidates out of 5,705 | 881 | 2,683 |
+| Rough visible centers matched out of 104 | 88 | 100 |
+| Candidates in those 21 frames | 91 | 108 |
+| Map samples after gallery and recovery | 29,644 | 31,501 |
+
+[Before clutter screening](results/glendale_unfiltered.csv), the two detectors filled 90.57% of slots and the map reached 92.39%. Review found stable false tracks on a QM61 monitor and QM69 fuel. The filter rejects persistent, overlapping low-confidence local boxes when no strong detection, vH2 robot or repeated number supports that location in a four-second window on either side. This can also remove real stationary robots. The pre-filter local count was 81.21%. Use the 72.94% filtered baseline to isolate the detector comparison under the new rule.
+
+A [second visual spot check](results/glendale_visible_extra.csv) used one auto and one teleop frame per match with rough centers marked before matching. Local found 51 of 64 and the pair found 61 of 64. Together with the first check, 161 of 168 marked centers matched 175 candidates in 35 frames. These are small, nonrandom samples from the same seven videos, with partial occlusions and uncertain marks. The 95.83% visible-center hit rate cannot establish 95% coverage of all robots.
+
+The archived map had 27,513 samples. The final map includes 23,067 named positions including earlier accepted bridges, 5,876 estimated identities and 2,558 motion estimates. The [team breakdown](results/glendale_team_gaps.csv) gives 74.52% auto, 73.65% pause and 94.92% teleop coverage. QM57 alone accounts for 1,140 of 2,729 missing samples, including 728 for team 696. The roster denominator is unchanged. Only QM42 and QM52 reached 95% map coverage. No identity ground truth is available for these replays.
+
+[Event replay](results/glendale_recovery.csv) uses only cached boxes and existing maps for 67 full qualifications. Coverage rose from 266,986 to 282,718 of 327,630 samples (81.49% to 86.29%). Four maps reached 95%. compare_local verified all 311,901 source boxes and labels unchanged. In four simultaneous six-second masks per match, recovery restored 30,233 of 32,229 withheld positions. Of these, 29,536 landed within one meter and 372 missed by over two meters. This tests agreement with prior tracker assignments. Boxes, OCR votes and surrounding labels remain available.
+
+[Masking the same seven matches](results/glendale_mask_dense.csv) isolates vH2 before gallery or identity correction. Local recovery placed 3,036 of 3,265 held-out positions within one meter. With vH2, 3,117 reached that tolerance, 49 missed by over two meters and 42 remained unresolved.
+
+### Timing and alternatives
+
+On the test Mac the measured vH2 pass took 162–270 seconds per match, median 225.7 seconds. Combining each archived job with its measured detector and gallery extraction yields a median subtotal of 444 seconds versus 243 seconds for the archived jobs. Five of six ordinary intervals fit this subtotal. QM69 exceeded its 489-second interval by 10.5 seconds. QM52 preceded an overnight gap. These jobs reused video. Actual start spacing approximates end spacing for equal lengths. Model startup, final processing, network delay and queueing can increase latency. The seven jobs were not timed live.
+
+[Skipping complete frames](results/glendale_skip_complete.csv) used 4,824 instead of 5,705 second-pass frames. It retained 100 of 104 visible centers and 31,425 map samples, losing 76 overall. [Lower-camera registration](results/glendale_lower_views.jsonl) compared against local recovery before the missing-teammate correction. It gained 35 positions. [With the full detector and identity correction](results/glendale_lower_dense.jsonl) the lower cameras added 33 positions in QM42 and lost one in QM61. Neither alternative runs in the app.
+
+[Adding vA0 to the local and vH2 pair](results/glendale_gaps.csv) used the 1,922 frames with a missing map position in the original pre-filter replay. With the final clutter filter, this added 15 candidate slots and one mapped position across seven matches. The 104-center score stayed at 100. Inference took 664.73 seconds in total with other jobs running. Auxiliary predictions are pooled before deduplication in this experiment. The production app omits the third detector.
+
+### Reproduction
+
+Use the original 2026cagle retry2 map and ID archives, calibrated frame folders and local weights. Each output directory below must be new. The detector directory contains vA0.pt and vH2.pt. Replace mps with cuda or cpu as appropriate.
+
+```sh
+python evaluate_selective.py "$ROOT" runs/selected --appearance-weights runs/crabbots/appearance-v2/best.pt
+python dense_detector.py "$ROOT" "$DETECTORS" runs/dense --device mps
+python evaluate_dense.py "$ROOT/runs" runs/dense runs/selected runs/selected/gallery runs/maps
+python evaluate_dense.py "$ROOT/runs" runs/dense runs/selected runs/selected/gallery runs/skipped --skip-complete
+python evaluate_coverage_recovery.py "$ROOT/runs" runs/event
+python evaluate_stationary.py "$ROOT/runs"
+python evaluate_visible.py "$ROOT/runs" runs/dense
+python evaluate_lower_views.py "$ROOT" runs/lower runs/selected runs/lower.jsonl
+python evaluate_coverage_recovery.py "$ROOT/runs" runs/masked --dense runs/dense --matches 38 42 50 52 57 61 69
+python evaluate_lower_views.py "$ROOT" runs/lower runs/selected runs/lower_dense.jsonl --dense runs/dense --gallery runs/selected/gallery
+python evaluate_dense.py "$ROOT/runs" runs/dense runs/selected runs/selected/gallery runs/unfiltered --unfiltered
+python evaluate_gap_detector.py "$ROOT" "$DETECTORS/vA0.pt" runs/dense runs/selected runs/selected/gallery runs/unfiltered runs/gaps --unfiltered
+python evaluate_dense.py "$ROOT/runs" runs/gaps/merged runs/selected runs/selected/gallery runs/filtered_gaps
+```
+
+## Lower-camera recovery
+
+Extended coverage with vH2 checks both lower panels for colored bumper stripes on a 1920×1080 split field broadcast at 5 Hz with a top crop ending at y=720. The additional positions are estimates. The main detector candidate count and Tracker only view exclude them. The earlier lower-panel whole-robot detector remains experimental.
+
+The app shares decoded frames with the dense detector. For an existing detector cache, it separately reads every other image. The algorithm filters persistent graphics, looks for temporal support and estimates each camera's offset from simultaneous main-camera observations. The local linear projection applies only near the far trench. A time-blocked consistency check requires at least 12 unique-candidate samples, 70% within one meter of the main tracker and median error at most 25 inches. These are heuristics for the 2026 layout.
+
+When a fit is missing or unreliable, the app can align static scene features with up to six earlier successful qualification fits for that event and camera. It requires a majority of at least two mutually compatible offset votes. Only direct fits enter runs/lane_history. The cache stores feature descriptors, image coordinates and offsets. No video frames are copied there. Earlier calibration can still be wrong after a camera move. A transferred fit is an estimate without the same local validation as a direct fit.
+
+The gap must have nearby supporting tracker endpoints, a stable, distinct stripe cluster, and evidence that the stripe leaves. Reject excessive speeds, blocked paths, nearby occupied positions and conflicting claims. Positions supported by the stripe cluster use lane_camera. Short interpolated portions use lane_motion. Both remain marked estimated. The timeline and JSON include per-team gains and per-camera evidence.
+
+[Chronological Glendale results](results/glendale_lanes.csv) and [detector and timing details](results/glendale_lane_replay.csv) cover seven full qualification replays. The main detector remained at 87.54% candidate coverage. Estimated map coverage rose from 31,501 to 32,119 of 34,230 samples, including 308 lower-camera estimates and 310 interpolated samples. Autonomous rose from 74.52% to 84.21% and teleop from 94.92% to 95.33%. The full map is 400 samples short of 95%. The new pass left all prior map coordinates and labels intact.
+
+| Match | Teams with added estimates | Positions gained | New map |
+|---|---|---:|---:|
+| QM42 | 8033, 6000 | 100 | 97.75% |
+| QM50 | 22 | 184 | 96.40% |
+| QM57 | 8533 | 128 | 79.30% |
+| QM69 | 7323, 8533 | 206 | 98.10% |
+
+The earlier-camera cache accounted for QM69's gains. QM38, QM52 and QM61 had no changes. A separate local-fit check hid simultaneous 5.2-second intervals in three passes. The algorithm recovered 68 withheld named samples in QM42 and QM57, all within one meter of the old tracker. These are correlated samples from two matches. This check neither validates all new positions nor tests the transferred fits. A separate comparison for QM69 against unambiguous candidate counts found 13 of 15 red samples and 3 of 8 blue samples within a meter. A same-color teammate can appear in the blind spot simultaneously, so review team names carefully.
+
+The separate CPU reads and stripe extraction cost a median of about 13 seconds per replay. Adding this work to the earlier job subtotals produces a median of 458 seconds. Five of six ordinary match intervals fit. These are estimates with cached video. The cost of shared decoding in a fresh live run has not been timed.
+
+To reproduce, first run the main-camera benchmark in the Extended coverage section. Use new output paths and keep the default chronological order.
+
+```sh
+python evaluate_dense.py "$ROOT/runs" runs/dense runs/selected runs/selected/gallery runs/lanes --lane-frames "$ROOT/matches"
+python evaluate_lane_recovery.py runs/maps runs/lanes runs/lane_results.csv --frames "$ROOT/matches"
+```
+
+## Continuity repair
+
+The [seven replay audit](results/glendale_continuity.csv) compares the lower-camera maps with the revised 5 Hz vH2 pass. All six roster slots count on every frame. The [detector comparison and timing](results/glendale_refined.csv) uses stored predictions and a fresh chronological calibration history. The local and vH2 pair still supplied 29,966 detector candidates (87.54%). The map grew from 32,119 to 32,572 of 34,230 positions. It includes 22,948 earlier named positions including bridges, 6,379 estimated identities and 3,245 motion estimates. Autonomous reached 88.29% and teleop reached 96.29%. These are development replays with no independent team identity labels.
+
+The pass runs automatically when auxiliary detections are available at 5 Hz on at least 300 frames. It links unused boxes to nearby tracks through reachable field paths. Sparse stationary fragments between two anchors need supporting lower-camera sightings before, during and after the fragment. This recovered 51 positions for 9696 in QM57, including ten detector samples. A separate rule rejoins a stationary track when its name changes at the transition to driving, the source has no repeated number and later reads support the new name. In QM57 it moved 74 samples from 696 to 10166 without increasing coverage. Team 696 still has 802 unresolved samples. The raw view retains the earlier assignment. Either label could be wrong.
+
+Continuity repair replaces weak points near gaps only when a route clears obstacles and other tracks, spans at most five seconds and stays under the speed limit. Jumps exceeding 180 inches per second plus 12 inches of tolerance fell from 212 to 169. On each eligible test window we removed five named points and moved a sixth by 225 inches, marking it as a weak bridge. Of 4,872 affected positions, 4,530 were reconstructed and 4,518 were within one meter. In a separate one-second opening test on 67 archived maps, the starting-line model returned 625 of 655 eligible samples, with 596 within one meter and 14 over two meters away. Both tests measure agreement with the original tracker. Genuine occlusions and identity switches may be harder.
+
+The estimated median job took 451 seconds on the test Mac. Median paired overhead was 240 seconds including the second detector. Five of six ordinary intervals fit, with QM69 exceeding its interval by 20 seconds. QM52 preceded an overnight break. The estimate combines archived jobs using cached video with separately measured passes. Additional startup, queueing and video delays may affect live use.
+
+To reproduce, rerun the lower-camera evaluation with --refine in a new output directory. Then run the audit with the previous maps, revised maps and original archive.
+
+```sh
+.venv/bin/python evaluate_continuity.py runs/lanes runs/refined "$ROOT/runs"
+```
