@@ -2314,6 +2314,7 @@ Everything in a Lovat report is built from three inputs:
 | Run | Model | Changes | Correct names | Boxes in the right place | Cost per frame | Cost per match (840 frames) |
 |---|---|---|---|---|---|---|
 | [Glendale QM9 timing](docs/qm9-cuda.md) | Frozen ResNet18 on Apple M2 | 825 prepared frames, compact report | Unscored | 5,506 detections before bridging, accuracy unscored | $0 API | [142.363 s first run](results/qm9_mps.json), [89.064 s repeat](results/qm9_mps_repeat.json) |
+| [Stationary return](#stationary-return) | Foreground bands and adjacent boxes | Seven Glendale replays | Identity unverified | 96.23% map, 91.20% candidates | $0 API | Cached research replay |
 | [Corner track recovery](#corner-track-recovery) | Reconnect tracks using paired bumper reads and corner detections | Seven Glendale matches | 43 positions added, 33,559 source boxes preserved | 95.86% map, 91.03% candidates | $0 API | About 78 s of CPU OCR across seven cached matches |
 | [Short gaps and corner identities](#short-gaps-and-corner-identities) | Check inferred positions and replay camera disagreements | Seven Glendale matches | 7,838 adjusted mask samples, 2,298 corner reads | 5.89 to 4.46 inches on changed samples | $0 API | 232 s CPU for registered OCR across seven cached matches |
 | [Track-guided box recovery](#track-guided-box-recovery) | Match unused detector outputs to supported paths | Seven Glendale matches | 31 more candidates, 33,559 source boxes preserved | 91.12% candidates, 162 of 168 center hits | $0 API | 0.71 s median including cache reads |
@@ -3003,5 +3004,20 @@ Run the optional grid extraction in the existing Parallax vision environment. Th
 python gallery_grid.py "$ROOT/matches" "$MODELS" "$NEW/narrow" "$NEW/grid" --matches-to-test 57 38 50
 python event_gallery.py "$NEW/narrow" "$NEW/features" "$NEW/main" "$NEW/event_gallery" --starts "$NEW/starts" --focus 696 --grid "$NEW/grid"
 python review_crossings.py "$NEW/narrow/69.json" "$NEW/event_gallery/69.json" "$ROOT/matches/2026cagle_qm69/frames" "$NEW/short_visual/QM69-gallery.html"
+python glendale_dashboard.py "$NEW/short_visual" --visual
+```
+
+## Stationary return
+
+The [map audit](results/glendale_stationary_return.csv) changes QM50 only. A stable stop before a long gap, foreground structure after field subtraction and a nearby return support the reconstruction. Contradictory number reads veto the path. The replay retains the original observations. Of 116 reconstructed samples, 37 have existing box support, 50 have template support and 29 rely on motion. The map adds 91 positions and replaces 25 disputed ones. The [separate detector check](results/glendale_stop_boxes.csv) accepts 14 additional boxes with matching foreground and adjacent support. Four time shifts produced zero additions. No new box fell on an independently marked frame.
+
+The seven-second mask test accepted 36 of 68 eligible windows. Of 1,009 comparable positions, 1,006 were within one meter of the original path. Only 13 comparable positions lacked detector support. All 13 were within one meter. These are reconstruction checks on selected windows, with observations available. Independent validation is still needed.
+
+Continue from the narrow camera outputs in fresh directories. Use the same main, features and vH2 inputs as the earlier replay. Unchanged matches retain their narrow maps. The dashboard expects the seven replay pages and Trace.html produced earlier. Its shipped tables already include these two audits. For a new experiment use a separate results directory with matching upstream tables and the new scores.csv files under their corresponding audit names.
+
+```sh
+python stationary_return.py "$ROOT/matches" "$NEW/narrow" "$DIRECT" "$SCALES" "$NEW/lanes" "$NEW/boxes" "$NEW/features" "$NEW/main" "$NEW/stops"
+python stop_candidates.py "$NEW/narrow" "$DIRECT" "$SCALES" "$NEW/lanes" "$NEW/boxes" "$NEW/stops" "$VH" "$NEW/main" "$NEW/stop_boxes"
+python review_stop.py "$NEW/narrow/50.json" "$NEW/stops/50.json" "$ROOT/matches/2026cagle_qm50/frames" "$NEW/short_visual/QM50-stop.html" --boxes "$NEW/stop_boxes/50.json"
 python glendale_dashboard.py "$NEW/short_visual" --visual
 ```

@@ -142,6 +142,21 @@ def build(results, folder, visual=False):
                     raise ValueError('Inconsistent window recovery')
                 r.update(window_gain=b['hits_0'],marked_gain=b['extra_marked'],center_gain=b['hits_after']-b['hits_before'],unknown_side=b['unknown_side'],
                          shifted_early=b['hits_-200'],shifted_late=b['hits_200'])
+        if (results/'glendale_stationary_return.csv').exists():
+            stops = read(results/'glendale_stationary_return.csv')
+            direct_stops = read(results/'glendale_stop_boxes.csv')
+            for r in rows:
+                a,b = stops[r['qm']],direct_stops[r['qm']]
+                if (r['mapped']!=a['before'] or r['boxes']!=b['before']
+                        or a['source_boxes']!=r['source_boxes'] or b['source_boxes']!=r['source_boxes']
+                        or a['added']+a['replaced']!=a['stop_box']+a['stop_template']+a['stop_motion']
+                        or a['before']+a['added']!=a['after'] or b['before']+b['added']!=b['after']
+                        or b['after']+r.get('window_gain',0)>r['slots'] or a['after']>r['slots']):
+                    raise ValueError('Inconsistent stationary recovery')
+                r.update(mapped=a['after'],boxes=b['after'],stop_added=a['added'],
+                         disputed=a['replaced'],stop_candidates=b['added'],no_box=a['no_box'],
+                         no_box_within=a['no_box_within'],tested_stops=a['tested_windows'],
+                         accepted_stops=a['accepted_windows'])
     total = Counter()
     lines = []
     for r in rows:
@@ -168,6 +183,11 @@ def build(results, folder, visual=False):
 <h2>What happens when numbers disappear?</h2>
 <p>Adding repeated appearance matches changed disagreements from {t['old_short']} to {t['wrong_after']} for one-second gaps and from {t['old_long']} to {t['new_long']} for five-second gaps. Both tests withheld the same {t['readable']:,} reads in different groups. The table above uses the one-second test.</p>
 <p>On its own, the appearance model agreed with {t['visual_agree']:,} readings, disagreed with {t['visual_disagree']} and abstained on {t['abstain']:,}. The camera still saw the robots. These tests hide OCR results only.</p>"""
+        if t['stop_added']:
+            link = '<a href="QM50-stop.html">QM50 stop replay</a>' if (folder/'QM50-stop.html').is_file() else 'QM50'
+            values['comparison'] += f"""<h2>Did 8533 leave the starting area?</h2>
+<p>The {link} shows a long stop through a partial obstruction. The revised map adds {t['stop_added']} positions and replaces {t['disputed']} disputed positions. Only {t['stop_candidates']} additional detector boxes count toward direct coverage.</p>
+<p>Hiding seven seconds of map positions at a time yielded {t['accepted_stops']} accepted paths in {t['tested_stops']} eligible windows. Most checks reused detector observations. Where no box supported the estimate, {t['no_box_within']} of {t['no_box']} checked positions landed within a meter.</p>"""
         if t['narrow_camera']:
             link = '<a href="QM42-narrow.html">QM42</a>' if (folder/'QM42-narrow.html').is_file() else 'QM42'
             values['comparison'] += f"""<h2>Where was 8033 during auto?</h2>

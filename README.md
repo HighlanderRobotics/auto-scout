@@ -1,5 +1,7 @@
 # Auto-Scout
 
+[Project handoff, benchmark scope, tracking targets and next tests](docs/handoff.md)
+
 Scout a REBUILT match from the webcast video, with AI, and produce one report per robot that [Lovat](https://github.com/HighlanderRobotics/lovat) can use.
 
 This repo is built to be worked on with an AI coding assistant (Claude Code). You do not need to learn every script first. Open the folder in Claude Code, and ask it to do things. The technical details are in [DETAILS.md](DETAILS.md). Claude reads it too.
