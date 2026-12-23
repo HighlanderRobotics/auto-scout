@@ -304,7 +304,7 @@ function drawCal() {
     g.strokeStyle = '#facc15'; g.lineWidth = 3; g.beginPath(); g.arc(p[0], p[1], 9, 0, 7); g.stroke();
     g.fillStyle = '#facc15'; g.font = 'bold 22px system-ui'; g.fillText(String(i + 1), p[0] + 12, p[1] - 10);
   });
-  if (cal.mouse && !cal.showFit) {  // magnifier
+  if (cal.mouse) {  // magnifier: always the plain frame, also under Show fit (which turns itself on at 7 points)
     const [mx, my] = cal.mouse, z = 4, s = 90, ox = mx < c.width / 2 ? c.width - 2 * s * z / 2 - 30 : 30, oy = 30, size = s * z;
     g.save(); g.fillStyle = '#000'; g.fillRect(ox - 3, oy - 3, size + 6, size + 6);
     g.imageSmoothingEnabled = false; g.drawImage(cal.img, mx - s / 2, my - s / 2, s, s, ox, oy, size, size);
