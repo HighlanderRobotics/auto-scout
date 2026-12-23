@@ -1,0 +1,8 @@
+qm,source_boxes,queries,teams,all_reads,all_wrong_before,all_wrong_after,all_miss_before,all_miss_after,corner_only_reads,corner_only_wrong_before,corner_only_wrong_after,corner_only_miss_before,corner_only_miss_after
+38,4299,666,4,278,4,4,7,7,179,4,4,2,2
+42,5603,996,6,392,1,1,8,8,306,1,1,5,5
+50,4355,1192,6,513,16,16,58,58,302,10,10,58,58
+52,5102,966,5,314,0,0,9,9,201,0,0,9,9
+57,4188,809,4,404,12,12,7,7,272,11,11,7,7
+61,4893,1037,5,375,24,24,5,5,224,21,21,2,2
+69,5119,254,4,22,0,0,0,0,14,0,0,0,0

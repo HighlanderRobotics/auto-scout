@@ -1,0 +1,24 @@
+{
+  "match": "2026cagle_qm9",
+  "device": "mps",
+  "hardware": "Apple M2",
+  "system": "macOS-26.6.2-arm64-arm-64bit",
+  "python": "3.12.1",
+  "torch": "2.15.0",
+  "cuda": null,
+  "torchvision": "0.29.2",
+  "ultralytics": "8.4.197",
+  "inputs": "e0642057781f6289913b74d2189e90041b8bb47dca8b20d061f62d8f73af8b51",
+  "ocr": "vision",
+  "seconds": {
+    "track_ocr_features": 85.511,
+    "solve": 1.977,
+    "bridge": 0.612,
+    "map": 0.648,
+    "report": 0.315,
+    "total": 89.064
+  },
+  "frames": 825,
+  "detections": 5506,
+  "speed_relative_to_m2": 1.598
+}
