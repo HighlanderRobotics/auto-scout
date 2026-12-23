@@ -4,6 +4,8 @@ Scout a REBUILT match from the webcast video, with AI, and produce one report pe
 
 This repo is built to be worked on with an AI coding assistant (Claude Code). You do not need to learn every script first. Open the folder in Claude Code, and ask it to do things. The technical details are in [DETAILS.md](DETAILS.md). Claude reads it too.
 
+[Compare Glendale QM9 on CUDA and Apple Silicon](docs/qm9-cuda.md) using the same prepared frames.
+
 ## Install the app (no coding)
 
 Want to just use it? On a Mac with Apple Silicon (M1 or newer):

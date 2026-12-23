@@ -2313,6 +2313,7 @@ Everything in a Lovat report is built from three inputs:
 
 | Run | Model | Changes | Correct names | Boxes in the right place | Cost per frame | Cost per match (840 frames) |
 |---|---|---|---|---|---|---|
+| [Glendale QM9 timing](docs/qm9-cuda.md) | Frozen ResNet18 on Apple M2 | 825 prepared frames, compact report | Unscored | 5,506 detections before bridging, accuracy unscored | $0 API | [142.363 s first run](results/qm9_mps.json) |
 | [Continuity repair](#continuity-repair) | Rejoin detector fragments and repair short jumps | Seven full replays | 33,559 original boxes, 4,518 of 4,872 masked positions within 1 m | 95.16% map coverage, 96.29% teleop | $0 API | Under 0.2 s per replay for refinement |
 | [Lower-camera recovery](#lower-camera-recovery) | Extended coverage + far-side bumper estimates | Seven full replays | 33,559 source boxes and all prior positions unchanged | 93.83% map coverage, 95.33% teleop | $0 API | 12–15 s per match for separate frame reads |
 | [Extended coverage](#extended-coverage) | Local detector + CrabBots vH2 + gallery | 5,705 frames from seven Glendale qualifications | 33,559 original boxes preserved | 87.54% candidate slots and 92.03% map including estimates | $0 API | median 225.7 s added detector time |
