@@ -1,0 +1,276 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Auto Scout · Robot heatmaps</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#08111e;color:#ecf4ff;font:14px/1.5 system-ui}main{margin:auto;max-width:1330px;padding:18px 24px}
+h1,p{margin:0}h1{font-size:24px;letter-spacing:-.6px}header,.row,.filters{display:flex;gap:12px;align-items:center;flex-wrap:wrap}header{justify-content:space-between;margin-bottom:16px}
+p,small,label{color:#a8bdd4}label{font-size:12px}label select{display:block;width:100%;margin-top:4px}
+select,button{font:500 14px system-ui;padding:8px 11px;color:#eff7ff;background:#14253b;border:1px solid #344965;border-radius:8px;cursor:pointer}
+button:hover,select:hover{border-color:#67e8d2}button:disabled{opacity:.5;cursor:default}#save{background:#86ebda;color:#0a2030;border:none;font-weight:650}
+.filters>label{flex:1;min-width:130px}.row{margin:10px 0}input{accent-color:#71dfce}input[type=range]{flex:1;min-width:120px}
+#frame{position:relative;margin-top:16px}canvas{width:100%;display:block;border-radius:14px;border:1px solid #293f59}
+#tip{position:absolute;pointer-events:none;padding:6px 10px;border-radius:6px;color:white;background:#0a1221eb;border:1px solid #425471}
+#clock{font-variant-numeric:tabular-nums}#play{width:78px}a{color:#78d9fa}summary{cursor:pointer;color:#a8bdd4}
+details{margin-top:15px;max-width:100ch}details p{margin-top:6px}#live{color:#7addcd}#info{font-size:13px}button:focus-visible,select:focus-visible{outline:2px solid #6cf0d7}
+@media(max-width:660px){main{padding:10px}.filters{gap:7px}.filters>label{min-width:118px}}
+</style>
+<main>
+<header><div><h1>Robot heatmaps</h1><p id="info">Loading completed team maps…</p></div><div class="row"><small id="live"></small><button id="export">Save CSV</button><button id="save">Save PNG</button></div></header>
+<div id="panel" hidden>
+<div class="filters">
+<label>Event<select id="event"></select></label>
+<label>Team<select id="team"></select></label>
+<label>Match<select id="match"></select></label>
+<label>Period<select id="phase"><option value="full">Full match</option><option value="auto">Auto</option><option value="tele">Teleop</option></select></label>
+<label>View<select id="mode"><option value="heat">Heatmap</option><option value="route">Path</option><option value="both">Both</option></select></label>
+<label>Orientation<select id="orientation"><option value="own">Own wall left</option><option value="camera">Broadcast</option></select></label>
+</div>
+<div class="row"><label><input id="recovered" type="checkbox" checked> Include recovered detections</label>
+<label><input id="estimated" type="checkbox"> Include estimated positions</label><a id="replay" target="_blank" rel="noopener">Six-robot replay ↗</a></div>
+<div id="frame"><canvas id="field" width="1480" height="982" aria-label="Time on field or robot trajectory"></canvas><div hidden id="tip"></div></div>
+<div class="row"><button id="play">Play</button><input type="range" min="0" max="163" step="0.2" value="163" id="time" aria-label="Elapsed match time"><output id="clock"></output><button id="end">Show all</button></div>
+<p id="note"></p>
+<details><summary>How to read the map</summary><p>Heat is total robot-seconds within 24 inches of each location. The scale follows the selection. Hover to read a value. Positions are weighted by sample time. Extra turn points add no time. More matches and better visibility can both increase totals.</p>
+<p>Own wall left rotates red paths 180° for comparison across alliances. Broadcast keeps the blue end on the left. Auto covers 0–20 seconds, teleop 23–163 seconds. Full match includes the pause.</p>
+<p>Recovered detections come from lower-confidence video boxes. Estimated positions fill feasible gaps of up to five seconds. Gaps in paths remain unknown. Robot identity, camera calibration and estimated routes may be wrong. First and last marks refer to the displayed sightings.</p></details>
+</div></main>
+<script id="snapshot" type="application/json">__OCCUPANCY__</script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id),canvas=$('field'),ctx=canvas.getContext('2d'),args=new URLSearchParams(location.search);
+let data=JSON.parse($('snapshot').textContent),offline=!!data,runs=[],rows=[],timer=null,loading=false,grid=null;
+const W=651.2,H=317.7,X=89,Y=164,S=2,N=326,M=159;
+const colors=['#5de4ef','#c2a3ff','#ffb65c','#596b82'];
+const stops=[[17,35,55],[30,95,147],[26,181,178],[160,224,113],[255,215,83],[255,112,60]];
+const phase=()=>({auto:[0,20],tele:[23,163],full:[0,163]})[$('phase').value];
+const text=(s,x,y,size,color='#ecf4ff',weight=500,align='left')=>{
+ ctx.font=weight+' '+size+'px system-ui';ctx.fillStyle=color;ctx.textAlign=align;ctx.fillText(s,x,y)
+};
+function segment(x,y,u,v,color,width=1,dash=[]){
+ ctx.strokeStyle=color;ctx.lineWidth=width;ctx.setLineDash(dash);ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(u,v);ctx.stroke();ctx.setLineDash([])
+}
+function rect(x,y,w,h,color){ctx.fillStyle=color;ctx.fillRect(x,y,w,h)}
+function dot(x,y,r,color){ctx.fillStyle=color;ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill()}
+function options(id,values,choice){
+ const sel=$(id);sel.replaceChildren(...values.map(([value,name])=>new Option(name,value)));
+ if(values.some(([v])=>v===choice))sel.value=choice
+}
+function pickEvent(team,match){
+ runs=data.runs.filter(r=>r.event===$('event').value);
+ const teams=[...new Set(runs.flatMap(r=>r.roster))].sort((a,b)=>+a-+b);
+ options('team',[['all','All teams'],...teams.map(t=>[t,t])],team);
+ $('info').textContent=runs.length+' match maps · '+teams.length+' teams'+(data.skipped?' · '+data.skipped+' unavailable across all events':'');
+ pickTeam(match)
+}
+function pickTeam(match){
+ const t=$('team').value;
+ const list=runs.filter(r=>t==='all'||r.roster.includes(t));
+ options('match',[['all','Tournament'],...list.map(r=>[r.match,r.match+(r.duration<163?' · partial':'')])],match);
+ choose()
+}
+function choose(){
+ stop();
+ const team=$('team').value,match=$('match').value,own=$('orientation').value==='own';
+ rows=[];
+ for(const run of runs){
+  if(match!=='all'&&run.match!==match)continue;
+  run.roster.forEach((t,k)=>{
+   if(team!=='all'&&team!==t)return;
+   const red=k>=3,flip=red&&own;
+   rows.push({run,team:t,red,points:run.paths[t].map(([time,x,y,kind,weight])=>
+    [time,(flip?100-x:x)*W/100,(flip?100-y:y)*H/100,kind,weight])})
+  })
+ }
+ $('replay').hidden=offline||match==='all'||!rows.length;
+ if(rows.length)$('replay').href='/runs/'+rows[0].run.name+'/terrain.html#full';
+ draw()
+}
+function resetTime(){
+ const [a,b]=phase();$('time').min=a;$('time').max=b;$('time').value=b;stop()
+}
+function heat(points){
+ // Each row adds the same weight across the horizontal chord of a 24-inch disk.
+ const diff=new Float64Array((N+1)*M);
+ for(const [,x,y,,dt] of points){
+  if(!dt)continue;
+  const top=Math.max(0,Math.ceil((y-25)/2)),bottom=Math.min(M-1,Math.floor((y+23)/2));
+  for(let j=top;j<=bottom;j++){
+   const dx=Math.sqrt(Math.max(0,576-(2*j+1-y)**2));
+   const lo=Math.max(0,Math.ceil((x-dx-1)/2)),hi=Math.min(N-1,Math.floor((x+dx-1)/2));
+   const off=j*(N+1);diff[off+lo]+=dt;diff[off+hi+1]-=dt
+  }
+ }
+ grid=new Float32Array(N*M);let peak=0;
+ for(let y=0;y<M;y++){let sum=0;for(let x=0;x<N;x++){sum+=diff[y*(N+1)+x];grid[y*N+x]=sum;peak=Math.max(peak,sum)}}
+ const small=document.createElement('canvas');small.width=N;small.height=M;
+ const c=small.getContext('2d'),im=c.createImageData(N,M);
+ for(let i=0;i<grid.length;i++){
+  const v=Math.max(0,Math.min(5,5*grid[i]/(peak||1))),j=Math.min(4,Math.floor(v));
+  for(let k=0;k<3;k++)im.data[4*i+k]=stops[j][k]+(stops[j+1][k]-stops[j][k])*(v-j);
+  im.data[4*i+3]=255
+ }
+ c.putImageData(im,0,0);ctx.drawImage(small,X,Y,W*S,H*S);
+ return peak
+}
+function field(own){
+ const w=W*S,h=H*S;
+ ctx.lineWidth=2;ctx.strokeStyle='#748ca8';ctx.strokeRect(X,Y,w,h);
+ for(let i=1;i<16;i++)segment(X+w*i/16,Y,X+w*i/16,Y+h,'#bbdcff13');
+ for(let i=1;i<8;i++)segment(X,Y+h*i/8,X+w,Y+h*i/8,'#bbdcff13');
+ segment(X+w/2,Y,X+w/2,Y+h,'#bad0e277',2,[8,8]);
+ for(const right of [false,true]){
+  const edge=right?X+w:X,accent=own?(right?'#dda6f4':'#68e5d1'):(right?'#ff858e':'#79b7ff');
+  segment(edge,Y,edge,Y+h,accent,6);
+  const hub=right?X+w-2*205.6:X+2*158.6;
+  for(const y of [Y+125,Y+h-270]){
+   rect(hub,y,94,145,'#aecff11b');
+   for(let j=12;j<142;j+=14)segment(hub+8,y+j,hub+86,y+j,'#b7cde636',2)
+  }
+  rect(hub,Y+h/2-47,94,94,'#1a2b42e6');
+  ctx.lineWidth=2;ctx.strokeStyle=accent;ctx.strokeRect(hub,Y+h/2-47,94,94);
+  text('HUB',hub+47,Y+h/2+6,16,accent,700,'center');
+  for(const y of [Y+62,Y+h-62])text('TRENCH',hub+47,y+5,14,'#b2c3dcaa',600,'center');
+  const ty=Y+2*(right?H-171:171),dy=Y+2*(right?H-82:82);
+  rect(right?edge-90:edge,ty-49,90,98,'#213954ae');
+  text('TOWER',edge+(right?-45:45),ty+4,14,'#bdd2e5',600,'center');
+  rect(right?edge-54:edge,dy-42,54,84,'#bed6ed27');
+  text(own?(right?'OPPONENT':'OWN WALL'):(right?'RED WALL':'BLUE WALL'),edge,Y-15,16,accent,700,right?'right':'left')
+ }
+ text('NEUTRAL ZONE',X+w/2,Y-15,16,'#92a9c6',600,'center')
+}
+function path(row,pts,single){
+ let prev;
+ ctx.globalAlpha=single?1:Math.max(.13,1/Math.sqrt(rows.length));
+ for(const p of pts){
+  if(prev&&p[0]>prev[0]&&p[0]-prev[0]<=1.5/row.run.fps&&Math.hypot(p[1]-prev[1],p[2]-prev[2])<=210*(p[0]-prev[0])+23){
+   const k=Math.max(prev[3],p[3]);
+   segment(X+2*prev[1],Y+2*prev[2],X+2*p[1],Y+2*p[2],colors[k],single?3.8:2,k===2?[7,5]:[])
+  }
+  prev=p
+ }
+ ctx.globalAlpha=1;
+ if(single&&pts.length){
+  for(const [p,label] of [[pts[0],'FIRST'],[pts.at(-1),'LAST']]){
+   const x=X+2*p[1],y=Y+2*p[2],tx=Math.max(X+46,Math.min(X+W*2-46,x)),ty=y>Y+61?y-25:y+43;
+   dot(x,y,10,'#091320');dot(x,y,6,label==='FIRST'?'#f9fbff':'#86f7ac');
+   rect(tx-37,ty-18,74,26,'#07101fe0');text(label,tx,ty,15,'white',700,'center')
+  }
+ }
+}
+function draw(){
+ const [start,end]=phase(),until=+$('time').value,mode=$('mode').value,own=$('orientation').value==='own';
+ const team=$('team').value,match=$('match').value,single=rows.length===1;
+ const flags=[true,$('recovered').checked,$('estimated').checked];
+ let total=0,covered=0,counts=[0,0,0,0];const selected=[],all=[];
+ for(const row of rows){
+  const limit=Math.min(until,row.run.duration);
+  total+=Math.max(0,limit-start);
+  if(limit>start)covered++;
+  const pts=[];
+  for(const p of row.points){
+   if(p[0]<start||p[0]>=limit)continue;
+   counts[p[3]]+=p[4];
+   if(flags[p[3]]){pts.push(p);all.push(p)}
+  }
+  selected.push(pts)
+ }
+ counts[3]=Math.max(0,total-counts[0]-counts[1]-counts[2]);
+ rect(0,0,1480,982,'#0c1829');
+ const event=$('event').value,phaseName=$('phase').selectedOptions[0].text;
+ const title=(team==='all'?'All teams':'Team '+team)+'   /   '+(match==='all'?'Tournament':match);
+ text(title,87,65,38,'#f2f7ff',700);
+ text((event==='2026cagle'?'2026 Glendale':event.toUpperCase())+'   ·   '+phaseName+'   ·   '+start+'–'+(+until.toFixed(1))+' s   ·   '+(single?(rows[0].red?'Red':'Blue')+' alliance':covered+' robot appearances'),89,103,21,'#a6bdd7');
+ text(mode==='heat'?'TIME ON FIELD':mode==='route'?'ROBOT PATH':'TIME ON FIELD  +  PATH',1391,56,20,'#8ce5d5',700,'right');
+ text(own?'Alliance-relative view':'Broadcast view',1391,94,20,'#aec4de',500,'right');
+ rect(X,Y,W*2,H*2,'#112337');grid=null;
+ const peak=mode==='route'?0:heat(all);
+ field(own);
+ if(mode!=='heat')rows.forEach((r,i)=>path(r,selected[i],single));
+ let px=X;
+ for(const [i,label] of ['Tracked','Recovered','Estimated','Unknown'].entries()){
+  const active=i===3||flags[i];
+  const col=active?colors[i]:'#566880';
+  if(i===2)segment(px,846,px+32,846,col,4,[7,5]);else rect(px,842,29,7,col);
+  text(label+(active?'':' · off'),px+43,853,20,active?'#c7d7e8':'#849ab3',500);
+  text(counts[i].toFixed(1)+' s',px,898,29,active?'#eff5ff':'#8196b0',650);
+  px+=213
+ }
+ if(mode!=='route'){
+  const x=992,w=398,g=ctx.createLinearGradient(x,0,x+w,0);
+  stops.forEach((s,i)=>g.addColorStop(i/5,'rgb('+s.join(',')+')'));
+  rect(x,846,w,14,g);text('0 s',x,893,19,'#bacde4');text(peak.toFixed(1)+' s peak',x+w,893,19,'#e7f2ff',650,'right')
+ }else{
+  const shown=counts.reduce((s,c,i)=>s+(flags[i]?c:0),0);
+  text('DISPLAYED COVERAGE',1391,851,17,'#a6bdd7',600,'right');
+  text(total?(100*shown/total).toFixed(1)+'%':'—',1391,898,31,'#eff5ff',700,'right')
+ }
+ segment(X,923,1391,923,'#30435a');
+ text(mode==='route'?'Dashed lines show estimated travel. Unresolved gaps stay blank.':'Heat shows total robot-seconds within 24 inches. The color scale follows the selection.',X,957,18,'#a6bdd7');
+ text('AUTO SCOUT     /     2026',1391,957,16,'#91a8c3',700,'right');
+ $('clock').textContent=until.toFixed(1)+' / '+end+' s';
+ const partial=rows.filter(r=>r.run.duration<end).length;
+ $('note').textContent=(!all.length?'No positions to show for this selection. ':'')+(partial?partial+' shortened recordings. Missing periods are excluded. ':'')+
+  (mode==='route'?'The timeline reveals travel up to the selected time.':'Hover over the heatmap to read time in that area.')+
+  (single&&rows[0].run.expanded?' Full match rebuilt from saved detections.':'');
+ const params=new URLSearchParams();
+ for(const id of ['event','team','match','phase','mode','orientation'])params.set(id,$(id).value);
+ params.set('estimated',+flags[2]);params.set('recovered',+flags[1]);
+ if(!offline&&location.search!=='?'+params)history.replaceState(null,'','?'+params)
+}
+function stop(){clearInterval(timer);timer=null;$('play').textContent='Play'}
+function install(next,first){
+ const saved=id=>first?args.get(id):$(id).value;
+ const event=saved('event'),team=saved('team'),match=saved('match');
+ data=next;
+ $('panel').hidden=!data.runs.length;$('save').disabled=$('export').disabled=!data.runs.length;
+ if(!data.runs.length){$('info').textContent='No completed 2026 team maps yet.';return}
+ const events=[...new Set(data.runs.map(r=>r.event))];
+ options('event',events.map(v=>[v,v.toUpperCase()]),event);
+ if(first){
+  for(const id of ['mode','orientation','phase'])if([...$(id).options].some(o=>o.value===saved(id)))$(id).value=saved(id);
+  $('estimated').checked=args.get('estimated')==='1';$('recovered').checked=args.get('recovered')!=='0';
+  resetTime()
+ }
+ pickEvent(team,match)
+}
+async function update(){
+ if(loading||timer)return;loading=true;
+ try{
+  const response=await fetch('/api/heatmaps?rev='+(data?.revision||''));
+  if(!response.ok)throw Error();
+  if(response.status!==204)install(await response.json(),!data);
+  $('live').textContent='Checked '+new Date().toLocaleTimeString()+' · updates every 30 s'
+ }catch(e){$('live').textContent='Refresh failed · retrying in 30 s'}finally{loading=false}
+}
+$('event').onchange=()=>pickEvent($('team').value,'all');
+$('team').onchange=()=>pickTeam('all');
+$('match').onchange=()=>{resetTime();if($('match').value==='all')$('mode').value='heat';choose()};
+$('phase').onchange=()=>{resetTime();draw()};
+$('orientation').onchange=choose;
+for(const id of ['mode','estimated','recovered'])$(id).onchange=draw;
+$('time').oninput=()=>{stop();draw()};$('end').onclick=()=>{resetTime();draw()};
+$('play').onclick=()=>{
+ if(timer)return stop();
+ const [a,b]=phase();if(+$('time').value>=b)$('time').value=a;
+ $('play').textContent='Pause';
+ timer=setInterval(()=>{$('time').value=+$('time').value+1;draw();if(+$('time').value>=b)stop()},160)
+};
+canvas.onmousemove=e=>{
+ const r=canvas.getBoundingClientRect(),x=(e.clientX-r.left)*1480/r.width-X,y=(e.clientY-r.top)*982/r.height-Y;
+ const tip=$('tip');tip.hidden=!grid||x<0||x>=W*2||y<0||y>=H*2;
+ if(!tip.hidden){tip.textContent=grid[Math.floor(y/4)*N+Math.floor(x/4)].toFixed(1)+' s within 24 in';tip.style.left=Math.max(0,Math.min(e.offsetX+9,r.width-160))+'px';tip.style.top=e.offsetY-35+'px'}
+};
+canvas.onmouseleave=()=>$('tip').hidden=true;
+function save(url,ext){const a=document.createElement('a');a.href=url;a.download=['autoscout',...['event','team','match','phase','mode'].map(id=>$(id).value)].join('-')+'.'+ext;a.click()}
+$('save').onclick=()=>save(canvas.toDataURL(),'png');
+$('export').onclick=()=>{
+ const a=['event,match,team,alliance,orientation,elapsed_s,x_in,y_in,source,sample_seconds'];
+ for(const row of rows)for(const [t,x,y,k,weight] of row.points){
+  if(t<phase()[0]||t>=+$('time').value||k===2&&!$('estimated').checked||k===1&&!$('recovered').checked)continue;
+  a.push([row.run.event,row.run.match,row.team,row.red?'red':'blue',$('orientation').value,t,x.toFixed(2),y.toFixed(2),['tracked','recovered','estimated'][k],weight].join(','))
+ }
+ const url=URL.createObjectURL(new Blob([a.join('\n')],{type:'text/csv'}));save(url,'csv');setTimeout(()=>URL.revokeObjectURL(url),1000)
+};
+$('save').disabled=$('export').disabled=true;
+if(offline){install(data,true);$('live').textContent='Saved snapshot'}else{update();setInterval(update,30000)}
+</script></html>

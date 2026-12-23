@@ -1,0 +1,112 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Auto Scout · Auto paths</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0a1220;color:#e1ebf9;font:14px/1.5 system-ui}main{max-width:1210px;margin:auto;padding:24px}header,.row{display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between;gap:10px}h1,h2,p{margin:0}h1{font-size:30px;letter-spacing:-1px}h2{font-size:17px}small,.muted{color:#9aacc4}button,select{color:#e1ebf9;font:inherit;background:#15263f;border:1px solid #354c69;border-radius:7px;padding:8px 12px;cursor:pointer}button:hover,select:hover{border-color:#67d6c0}label{display:inline-grid;gap:4px;color:#a4bad2;font-size:12px}select{font-size:14px}section{background:#111e31;border:1px solid #233955;border-radius:14px;padding:17px;margin:16px 0}#stats{display:flex;gap:12px;flex-wrap:wrap;margin:18px 0}article{flex:1;min-width:133px;padding:13px 15px;border-radius:10px;background:#15263e;color:#acbed5}article b{display:block;font-size:23px;color:#f0f6fc}#patterns{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}button.on{color:#84f4d8;background:#133d40;border-color:#419c90}canvas{width:100%;display:block;border-radius:10px;margin:12px 0;background:#0a1526}input{flex:1;accent-color:#62dfc5;min-width:100px}output{font-variant-numeric:tabular-nums;min-width:65px}table{width:100%;border-collapse:collapse;text-align:left;white-space:nowrap;font-variant-numeric:tabular-nums}th,td{padding:9px 10px;border-bottom:1px solid #29394f}th{color:#9cb2ca;font-weight:500;font-size:12px}td button{padding:4px 8px}a{color:#8bbfff}.scroll{overflow:auto;margin-top:10px;max-height:430px}#warning{color:#ffca74;margin-top:8px}.key{color:#73e6cb}summary{cursor:pointer}details p{max-width:86ch;color:#b0c3d8;margin:10px 0}#detail{font-size:13px;margin-top:8px}.ref{color:#ffd17f}tr.selected{background:#203750}@media(max-width:650px){main{padding:12px}section{padding:10px}}
+#steps{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}#steps button{font-size:13px;color:#89edd6;padding:5px 9px}#steps .guess{border-style:dashed;color:#ffca74}#steps button span{font-size:11px;color:#9aacc4}#matches td:nth-child(2){white-space:normal;min-width:240px}</style>
+<main><header><div><h1>Auto paths</h1><p id="info" class="muted"></p></div>
+<div class="row"><label>Event<select id="event"></select></label><label>Team<select id="team"></select></label><button id="export">Export CSV</button></div></header>
+<div id="content"><div id="stats"></div>
+<section><div class="row"><h2 id="title"></h2><span class="muted">Own wall on left · driver’s left at top</span></div>
+<div id="steps"></div><p class="muted" id="standard"></p>
+<p class="muted">Near and far follow the camera. Dip means entering neutral space. Depot marks a visit. Shoot? means the alliance score rose after a stop. Any partner could have scored.</p>
+<div id="patterns"></div><canvas width="1302" height="636" id="map" aria-label="Normalized autonomous routes"></canvas>
+<div class="row"><button id="play">Play</button><input aria-label="Auto time" type="range" min="0" max="99" value="99" id="time"><output id="seconds"></output></div>
+<p id="detail"></p><p id="warning"></p></section>
+<section><h2>Match comparison</h2><p class="muted">Select a match to highlight its path. A star marks the representative recording for each pattern.</p><div class="scroll" id="matches"></div></section>
+<section><h2>Event overview</h2><p class="muted">Most repeated pattern first. Repeat counts include the representative match.</p><div class="scroll" id="overview"></div></section>
+<details><summary>How paths are standardized</summary>
+<p>Red paths rotate 180° around the field center. Each point represents a 0.2-second step during the first 20 seconds. Dashed segments estimate feasible travel around hubs and towers for gaps up to five seconds. Select a step to jump to its timestamp. A tilde marks an estimated crossing. Long gaps and jumps break the line. Timing differences are retained.</p>
+<p>Trips count sustained visits beyond the hub into neutral space. Returns require three samples back inside the home zone. Limited movement means the path stayed within 30 inches of its first sample. These labels describe motion only. A stationary detection may also be a tracking error.</p>
+<p>Patterns are local to a team and event. All pairs must share a start lane and route type, at least 10 seconds of overlap, median separation at most 48 inches and 90th percentile separation at most 95 inches. The star is the real path closest to its group. No average path is invented.</p>
+<p>Review covers missing starts or finishes, less than 60% observed, gaps over 3 seconds, jumps or an implausible excursion across midfield. Partial paths are excluded from repeat counts. A missing crossing or start stays unknown. Observed percentages use report samples before interpolation here and can include tracker repairs.</p></details></div></main>
+<script>
+const data=ROUTE_DATA;
+const $=id=>document.getElementById(id), unique=a=>[...new Set(a)],count=(a,k)=>a.filter(r=>r.pattern===k).length;
+let rows=[],selected,filter='All',timer=null,scope=[];
+const columns=['event','team','match','alliance','start','route','sequence','standard_sequence','exit_lane','trips','returns','observed_pct','pattern','representative','median_offset_in','issues'];
+function stop(){clearInterval(timer);timer=null;$('play').textContent='Play'}
+function table(head,body){return '<table><thead><tr>'+head.map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+body.map(x=>'<tr>'+x.map(v=>'<td>'+v+'</td>').join('')+'</tr>').join('')+'</tbody></table>'}
+function draw(){
+ const ctx=$('map').getContext('2d'),tick=+$('time').value;
+ $('seconds').textContent=(tick/5).toFixed(1)+' s';
+ ctx.setTransform(2,0,0,2,0,0);ctx.clearRect(0,0,652,319);
+ ctx.fillStyle='#102c38';ctx.fillRect(0,0,158.6,318);ctx.fillStyle='#251f32';ctx.fillRect(492.6,0,159,318);
+ ctx.fillStyle='#7791ab';ctx.font='10px system-ui';ctx.fillText('HOME',12,18);ctx.fillText('NEUTRAL',298,18);ctx.fillText('OPPONENT',579,18);
+ for(const x of [158.6,445.6]){
+ ctx.fillStyle='#233950';ctx.fillRect(x,62,47,194);ctx.fillStyle='#415874';ctx.fillRect(x,135,47,47);
+ ctx.fillStyle='#183043';ctx.fillRect(x,0,47,62);ctx.fillRect(x,256,47,62)}
+ for(const x of [158.6,325.6,492.6]){ctx.fillStyle='#48617b';ctx.fillRect(x,0,.8,318)}
+ ctx.lineCap='round';ctx.lineJoin='round';
+ ctx.fillStyle='#385367';ctx.fillRect(0,61,27,42);ctx.fillRect(0,146,45,50);
+ ctx.fillStyle='#acc5dc';ctx.fillText('Depot',4,85);ctx.fillText('Tower',6,174);
+ const set=filter==='Sequence'?scope.filter(r=>!r.issues.length&&r.standard_sequence===selected.standard_sequence):rows.filter(r=>filter==='All'||r.pattern===filter);
+ for(const r of [...set.filter(r=>r!==selected),selected]){
+ const focus=r===selected;ctx.strokeStyle=focus?'#64edd1':'#779ac694';ctx.lineWidth=focus?2.8:1.4;ctx.beginPath();let last=null,first=null;
+ const estimates=new Set(r.estimated_ticks);
+ for(let i=0;i<=tick;i++){
+  const p=r.path[i];
+  if(p){
+   first=first||p;
+   if(last&&!r.break_ticks.includes(i)&&Math.hypot(p[0]-last[0],p[1]-last[1])<=50){
+    ctx.setLineDash(estimates.has(i)||estimates.has(i-1)?[3,3]:[]);
+    ctx.beginPath();ctx.moveTo(...last);ctx.lineTo(...p);ctx.stroke()
+   }
+  }
+  last=p
+ }
+ ctx.setLineDash([]);if(focus){if(first){ctx.fillStyle='#ffd17f';ctx.fillRect(first[0]-4,first[1]-4,8,8)}
+ if(last){ctx.beginPath();ctx.arc(...last,5,0,Math.PI*2);ctx.fillStyle='#64edd1';if(estimates.has(tick))ctx.stroke();else ctx.fill()}}}
+}
+function show(r,pattern){
+ stop();selected=r;filter=pattern;$('time').value=99;
+ $('title').textContent='Team '+r.team+' · '+r.match+' · '+r.route;
+ $('steps').replaceChildren();
+ for(const a of r.actions){
+  const b=document.createElement('button'),guess=a.evidence==='estimated crossing';
+  b.title=a.evidence;b.className=guess||a.label==='Shoot?'?'guess':'';
+  b.textContent=(guess?'~ ':'')+a.label+' · '+a.t.toFixed(1)+'s';
+  b.onclick=()=>{stop();$('time').value=Math.round(a.t*5);draw()};
+  $('steps').append(b)
+ }
+ $('standard').textContent='Driver view · '+r.standard_sequence;
+ $('patterns').replaceChildren();
+ for(const p of ['All',...unique(rows.map(x=>x.pattern)).sort()]){
+ const b=document.createElement('button');b.textContent=p+' · '+(p==='All'?rows.length:count(rows,p));b.className=filter===p?'on':'';
+ b.onclick=()=>show(p==='All'?selected:rows.find(x=>x.pattern===p&&x.representative)||rows.find(x=>x.pattern===p),p);
+ $('patterns').append(b)}
+ if(!r.issues.length&&r.actions.length){
+  const b=document.createElement('button'),same=scope.filter(x=>!x.issues.length&&x.standard_sequence===r.standard_sequence);
+  b.textContent='Same sequence across event · '+same.length;
+  b.className=filter==='Sequence'?'on':'';b.onclick=()=>show(r,'Sequence');
+  b.title=same.map(x=>x.team+' '+x.match).join(', ');$('patterns').append(b)
+ }
+ $('detail').innerHTML='<span class="key">Selected path</span> · <span class="ref">First sighting</span> · Gray paths show the comparison group. Dashed lines estimate hidden travel. Gaps indicate missing or rejected motion.';
+ $('warning').textContent=r.issues.length?'Review · '+r.issues.join(' · '):'';
+ $('matches').innerHTML=table(['Match','Camera sequence','Pattern','Start','Motion','First exit','Trips','Returns','Observed','Median offset','Report'],rows.map((x,i)=>[
+ '<button data-i="'+i+'">'+x.match+'</button>',x.sequence,x.pattern+(x.representative?' ★':''),x.start,x.route,x.exit_lane,x.route==='No path'?'—':x.trips,x.route==='No path'?'—':x.returns,x.observed_pct+'%',x.median_offset_in==null?'—':x.median_offset_in+' in',location.protocol==='file:'?'—':'<a target="_blank" rel="noopener" href="/runs/'+encodeURIComponent(x.report)+'/report.html">Open</a> · <a target="_blank" rel="noopener" href="/runs/'+x.report.replace(/_scout$/,'_map')+'/terrain.html#full">Full replay</a> · <a download href="/runs/'+x.report.replace(/_scout$/,'_map')+'/terrain.json">JSON</a>']));
+ $('matches').querySelectorAll('button').forEach(b=>{const x=rows[+b.dataset.i];b.closest('tr').classList.toggle('selected',x===r);b.onclick=()=>show(x,filter==='All'?'All':x.pattern)});
+ draw();
+}
+function choose(){
+ rows=scope.filter(r=>r.team===$('team').value);
+ let valid=rows.filter(r=>!r.issues.length),n=count(rows,'P1');
+ $('stats').innerHTML=[[rows.length,'Recorded matches'],[valid.length,'Usable for patterns'],[unique(valid.map(r=>r.pattern)).length,'Distinct patterns'],[n+' / '+valid.length,'Most common pattern']].map(([v,s])=>'<article><b>'+v+'</b>'+s+'</article>').join('');
+ show(rows.find(r=>r.pattern==='P1'&&r.representative)||rows[0],'All')
+}
+function load(){
+ scope=data.filter(r=>r.event===$('event').value);const teams=unique(scope.map(r=>r.team));
+ $('info').textContent=teams.length+' teams · '+unique(scope.map(r=>r.match)).length+' matches · 20 seconds of autonomous';
+ $('team').replaceChildren(...teams.map(t=>new Option(t,t)));
+ const rank=teams.map(t=>{const a=scope.filter(r=>r.team===t);return {t,a,n:count(a,'P1'),ref:a.find(r=>r.pattern==='P1'&&r.representative)}}).sort((a,b)=>b.n-a.n);
+ $('overview').innerHTML=table(['Team','P1 start','P1 motion','P1 matches','Usable','Review'],rank.map(({t,a,n,ref})=>['<button data-team="'+t+'">'+t+'</button>',ref?.start||'—',ref?.route||'—',n,a.length-count(a,'Review'),count(a,'Review')]));
+ $('overview').querySelectorAll('button').forEach(b=>b.onclick=()=>{$('team').value=b.dataset.team;choose();window.scrollTo(0,0)});
+ $('team').value=rank[0].t;choose()
+}
+$('export').onclick=()=>{const csv=[columns.join(','),...scope.map(r=>columns.map(k=>'"'+String(r[k]??'').replaceAll('"','""')+'"').join(','))].join('\r\n');
+ const url=URL.createObjectURL(new Blob([csv],{type:'text/csv'})),a=document.createElement('a');a.href=url;a.download=$('event').value+'-autos.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};
+$('time').oninput=()=>{stop();draw()};
+$('play').onclick=()=>{if(timer)return stop();if(+$('time').value===99)$('time').value=0;draw();$('play').textContent='Pause';timer=setInterval(()=>{$('time').value=+$('time').value+1;draw();if(+$('time').value===99)stop()},200)};
+$('team').onchange=choose;$('event').onchange=load;
+$('event').replaceChildren(...unique(data.map(r=>r.event)).map(t=>new Option(t,t)));
+if(data.length)load();else{$('info').textContent='Scout a 2026 event match to populate this library.';$('content').hidden=true}
+</script></html>

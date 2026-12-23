@@ -15,6 +15,7 @@ Teams never read anywhere start with no centroid; they are found by elimination 
 same-colored robot left), then learn their own centroid in the next round.
 """
 import json
+import math
 from collections import Counter, defaultdict
 from pathlib import Path
 
@@ -85,8 +86,16 @@ class Problem:
                 if hide and hide[0] <= self.det[k]["t"] <= hide[1]:
                     continue
                 self.reads[k][row["text"]] = 1
+        from field_guard import from_config
+        guard = from_config(cfg)
+        self.positions = [guard.floor(tracks["frames"][d["fi"]]["index"], d["box"])
+                          if guard else None for d in self.det]
         for k in range(n):
+            frame = tracks["frames"][self.det[k]["fi"]]
             for j, team in enumerate(self.teams):
+                if guard:
+                    self.fixed[k, j] += guard.start_score(frame["index"], self.det[k]["box"],
+                                                         team, self.alliance[team])
                 if self.color[k] and self.color[k] != self.alliance[team]:
                     self.fixed[k, j] -= params["color_penalty"]
                 if self.reads[k]:
@@ -103,6 +112,28 @@ class Problem:
                 self.claude += 1
 
     # ------------------------------------------------------------------ appearance
+    def gallery_votes(self):
+        """Compare different views against independent, readable examples per team."""
+        votes = np.zeros_like(self.fixed)
+        for j, team in enumerate(self.teams):
+            # One anchor per second keeps a single sustained read from dominating.
+            anchors = {}
+            for k, reads in enumerate(self.reads):
+                if (len(reads) != 1 or team not in reads or
+                        self.color[k] not in (None, self.alliance[team])):
+                    continue
+                d = self.det[k]
+                sec = int(d["t"])
+                if sec not in anchors or d["conf"] > self.det[anchors[sec]]["conf"]:
+                    anchors[sec] = k
+            if len(anchors) < 3:
+                continue
+            sim = self.F @ self.F[list(anchors.values())].T
+            best = np.partition(sim, -3, axis=1)[:, -3:].mean(axis=1)
+            votes[:, j] = np.clip((best - .30) * 10, 0, 3)
+        # Only reward the margin over a visually similar teammate.
+        return votes - votes.max(axis=1, keepdims=True) * .5
+
     def box_scores(self, centroids):
         """Per-box log-odds of each team versus 'none of these robots', plus fixed evidence."""
         p = self.p
@@ -117,6 +148,33 @@ class Problem:
         return app + self.fixed
 
     # ------------------------------------------------------------------ pieces
+    def unreachable(self, a, b):
+        """Allow calibration and box jitter, but split jumps even within one tracker ID."""
+        x, y = self.positions[a], self.positions[b]
+        if x is None or y is None:
+            return False
+        dt = abs(self.det[b]["t"] - self.det[a]["t"])
+        return math.dist(x, y) > 210 * dt + 23
+
+    def abrupt_turn(self, ks, i):
+        """A fast sideways step after smooth travel can be a tracker handoff.
+
+        Split for independent naming. The two halves can still receive the
+        same name if this was jitter or an actual high-acceleration maneuver.
+        """
+        if i < 2:
+            return False
+        a,b,c = ks[i-2:i+1]
+        first, last, now = (self.positions[k] for k in (a,b,c))
+        if first is None or last is None or now is None:
+            return False
+        dt = self.det[c]["t"] - self.det[b]["t"]
+        prev = self.det[b]["t"] - self.det[a]["t"]
+        if not (0 < dt <= .3 and .75*dt <= prev <= 1.25*dt):
+            return False
+        expected = tuple(y+(y-x)*dt/prev for x,y in zip(first,last))
+        return math.dist(now,last) > 140*dt+8 and math.dist(now,expected) > 130*dt+16
+
     def pieces(self, scores):
         """Cut each tracklet where the best team changes for a sustained stretch (Viterbi)."""
         by_track = defaultdict(list)
@@ -127,7 +185,8 @@ class Problem:
             ks.sort(key=lambda k: self.det[k]["t"])
             start = 0
             for i in range(1, len(ks) + 1):
-                if i == len(ks) or self.det[ks[i]]["t"] - self.det[ks[i - 1]]["t"] > self.p["max_internal_gap_s"]:
+                if (i == len(ks) or self.unreachable(ks[i-1], ks[i]) or self.abrupt_turn(ks,i) or
+                        self.det[ks[i]]["t"] - self.det[ks[i - 1]]["t"] > self.p["max_internal_gap_s"]):
                     segments.append((track, ks[start:i])); start = i
         out = []
         for track, ks in segments:
@@ -185,7 +244,8 @@ class Problem:
                 gap = s0 - f1
                 if 0 < gap <= 3.0:
                     dist = np.linalg.norm(center(self.det[ft[f1]]["box"]) - center(self.det[st[s0]]["box"]))
-                    if dist > p["max_speed_px_s"] * gap + p["speed_margin_px"]:
+                    if (self.unreachable(ft[f1], st[s0]) or
+                            dist > p["max_speed_px_s"] * gap + p["speed_margin_px"]):
                         pairs.append((a, b))
         return pairs
 
@@ -193,23 +253,32 @@ class Problem:
     def assign(self, pieces, scores, conflicts):
         """Integer program: maximize total evidence; one team per piece; no team twice at once."""
         from scipy.optimize import Bounds, LinearConstraint, milp
-        from scipy.sparse import lil_matrix
+        from scipy.sparse import coo_matrix
         P, T = len(pieces), len(self.teams)
         gain = np.array([scores[piece["dets"]].sum(0) for piece in pieces])  # (P, T)
-        c = -gain.flatten()
-        rows = P + len(conflicts) * T
-        A = lil_matrix((rows, P * T))
-        for i in range(P):
-            A[i, i * T:(i + 1) * T] = 1
-        r = P
-        for a, b in conflicts:
-            for j in range(T):
-                A[r, a * T + j] = 1; A[r, b * T + j] = 1; r += 1
-        result = milp(c, constraints=LinearConstraint(A.tocsr(), -np.inf, 1), integrality=np.ones(P * T),
-                      bounds=Bounds(0, 1), options={"time_limit": 60})
+        # Unknown has zero gain and imposes no constraints. Only positive
+        # alternatives can improve the objective, so omit the rest entirely.
+        active = gain > 0
+        if not active.any():
+            return [None]*P, [0.0]*P, gain
+        variable = np.full((P,T), -1, dtype=int)
+        count = int(active.sum())
+        variable[active] = np.arange(count)
+        rows = list(np.nonzero(active)[0])
+        cols = list(range(count))
+        row = P
+        for a,b in conflicts:
+            for j in np.flatnonzero(active[a] & active[b]):
+                rows.extend((row,row))
+                cols.extend((variable[a,j],variable[b,j]))
+                row += 1
+        A = coo_matrix((np.ones(len(cols)), (rows,cols)), shape=(row,count)).tocsc()
+        result = milp(-gain[active], constraints=LinearConstraint(A, -np.inf, 1),
+                      integrality=np.ones(count), bounds=Bounds(0, 1), options={"time_limit": 60})
         if result.x is None:
             raise RuntimeError("identity assignment failed: " + result.message)
-        x = result.x.reshape(P, T) > .5
+        x = np.zeros((P,T), dtype=bool)
+        x[active] = result.x > .5
         names = [self.teams[int(row.argmax())] if row.any() else None for row in x]
         # Margin: how much better the chosen team is than its best alternative (or unknown).
         margins = []
@@ -294,6 +363,8 @@ def solve(cfg, out, tracks, keyframes_dir=None, params=None, features_name="metr
     p.update(params or {})
     evidence = json.loads((out / "evidence.json").read_text())
     problem = Problem(cfg, tracks, features, evidence, load_keyframes(keyframes_dir), p)
+    if frozen:
+        problem.fixed += problem.gallery_votes()
     centroids = problem.seed_centroids()
     log(f"solve: {len(problem.det)} boxes; seeded teams from bumper reads: {sorted(centroids)}; "
         f"Claude keyframe names used: {problem.claude}")

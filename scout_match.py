@@ -103,7 +103,11 @@ def read_overlay(video, workdir, fps=1.0, start=None, duration=None, tag="o"):
     if duration is not None:
         cmd += ["-t", f"{duration:.3f}"]
     cmd += ["-vf", f"fps={fps},scale=1920:1080,crop=1120:230:400:0", "-q:v", "3", str(crops / "o_%05d.jpg")]
-    subprocess.run(cmd, check=True)
+    if start is None and duration is None and fps == 1.0 and tag == "o":
+        from lovat_ocr import shared_overlay
+        shared_overlay(cmd, Path(video), workdir)
+    else:
+        subprocess.run(cmd, check=True)
     n = len(list(crops.glob("*.jpg")))
     import local_ocr
     log(f"reading the overlay in {n} images with {local_ocr.backend()}")
@@ -117,6 +121,15 @@ def read_overlay(video, workdir, fps=1.0, start=None, duration=None, tag="o"):
             last = time.time()
     shutil.rmtree(crops)
     return sorted(rows, key=lambda r: r[0])
+
+
+def missing_scoreboard(rows):
+    """End cards may carry the title even when gameplay has no overlay."""
+    return len(rows) >= 15 and not any(
+        p.get("clock") is not None or
+        (p.get("blue_score") is not None and p.get("red_score") is not None)
+        or len(p.get("blue", [])) == len(p.get("red", [])) == 3
+        for _, p, _ in rows)
 
 
 def find_auto_start(rows):
@@ -136,10 +149,34 @@ def find_auto_start(rows):
 
 def download(source, target):
     if re.match(r"https?://", source):
-        log(f"downloading {source}")
-        subprocess.run([sys.executable, "-m", "yt_dlp", "-f", "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[height<=1080]",
-                        "--merge-output-format", "mp4", "--ffmpeg-location", ffmpeg(), "--no-playlist",
-                        "--newline", "-o", str(target), source], check=True)
+        match = re.fullmatch(r"https://www\.youtube\.com/watch\?v=([A-Za-z0-9_-]{11})", source)
+        if match and not target.exists():
+            staged = ROOT / "runs" / "event-downloads" / (match[1] + ".mp4")
+            if staged.is_file() and not staged.is_symlink() and (ffprobe_duration(staged) or 0) > 0:
+                log(f"using staged video {staged.name}")
+                staged.replace(target)
+                return
+
+        cmd = [sys.executable, "-m", "yt_dlp", "-f",
+               "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[height<=1080]",
+               "--merge-output-format", "mp4", "--ffmpeg-location", ffmpeg(), "--no-playlist",
+               "--socket-timeout", "25", "--retries", "3", "--fragment-retries", "3",
+               "--retry-sleep", "http:exp=2:15", "--newline", "-o", str(target), source]
+        for attempt in range(2):
+            log(f"downloading {source}")
+            transient = auth = False
+            with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                  text=True, errors="replace") as proc:
+                for line in proc.stdout:
+                    print(line, end="", flush=True)
+                    transient |= bool(re.search(r"HTTP Error (403|408|5\d\d)|timed out|connection reset|incomplete read", line, re.I))
+                    auth |= "sign in" in line.lower()
+            if not proc.returncode:
+                return
+            if auth or not transient or attempt:
+                raise subprocess.CalledProcessError(proc.returncode, cmd)
+            log("Transfer interrupted. Refreshing video URL in 20 seconds.")
+            time.sleep(20)
     else:
         src = Path(source).expanduser().resolve()
         if not src.is_file():
@@ -153,8 +190,28 @@ def prepare(name, source, frames_only=False):
     d.mkdir(parents=True, exist_ok=True)
     video = d / "video.mp4"
     if not video.exists():
-        download(source, video)
+        # Only reuse our own earlier attempt with identical recorded provenance.
+        key = re.fullmatch(r"(2026[a-z0-9]+_\w+?)_retry\d+", name)
+        if key and source.startswith("https://www.youtube.com/watch?v="):
+            for prev in [MATCHES / key[1], *sorted(MATCHES.glob(key[1] + "_retry[0-9]*"))]:
+                old = prev / "video.mp4"
+                info = prev / "match.json"
+                if prev.is_symlink() or not old.is_file() or old.is_symlink() or not info.is_file():
+                    continue
+                try:
+                    meta = json.loads(info.read_text())
+                    if (meta.get("source") == source and meta.get("name") == prev.name
+                            and (ffprobe_duration(old) or 0) >= MATCH_S):
+                        log(f"reusing verified source from {prev.name}")
+                        shutil.copy2(old, video)
+                        break
+                except (ValueError, AttributeError):
+                    continue
+        if not video.exists():
+            download(source, video)
     duration = ffprobe_duration(video)
+    if not duration:
+        raise SystemExit("Unreadable video. Choose a complete recording that plays in a video player.")
     log(f"video is {duration:.0f} s")
 
     timeline_path = d / "timeline.json"
@@ -167,7 +224,9 @@ def prepare(name, source, frames_only=False):
                 f.write(json.dumps({"t": t, "tokens": tokens}) + "\n")
         coarse = find_auto_start(rows)
         if coarse is None:
-            raise SystemExit("Could not find the start of auto: the overlay clock never counted down from 0:20.")
+            if missing_scoreboard(rows):
+                raise SystemExit("Missing scoreboard. No readable game clock, score pair or full roster. Choose a feed with the scoreboard visible during play.")
+            raise SystemExit("Auto start unclear. Choose a clip that includes the countdown from 0:20 with the scoreboard visible.")
         # Refine to 0.2 s around the first 0:19.
         fine = read_overlay(video, d, fps=5.0, start=max(0.0, coarse - 1.0), duration=3.0, tag="fine")
         auto_start = find_auto_start(fine + [r for r in rows if r[0] > coarse + 2]) or coarse
@@ -208,7 +267,7 @@ def rel(p):
     return str(Path(p).resolve().relative_to(ROOT))
 
 
-def write_config(name, blue, red, calibration, crop=None, weights=None):
+def write_config(name, blue, red, calibration, crop=None, weights=None, start_pixels=None):
     """Match config for consistent_ids.py / gap_bridge.py / identity_paths.py."""
     d = MATCHES / name
     meta = json.loads((d / "match.json").read_text())
@@ -218,6 +277,8 @@ def write_config(name, blue, red, calibration, crop=None, weights=None):
     cfg = {"name": meta["title"], "frames": meta["frames"], "t0": meta["auto_start"], "fps": meta["fps"],
            "crop": [int(v) for v in crop], "blue": [str(t) for t in blue], "red": [str(t) for t in red],
            "weights": weights, "calibration": calibration, "video": meta["video"]}
+    if start_pixels:
+        cfg["start_pixels"] = start_pixels
     (d / "match_config.json").write_text(json.dumps(cfg, indent=2))
     meta.update({"blue": cfg["blue"], "red": cfg["red"], "calibration": calibration, "status": "ready"})
     (d / "match.json").write_text(json.dumps(meta, indent=2))

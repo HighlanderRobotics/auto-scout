@@ -24,6 +24,7 @@ from urllib.parse import unquote, urlparse
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+import live_scout  # noqa: E402
 from serve_runs import RunHandler  # noqa: E402
 
 UI = ROOT / "app" / "ui"
@@ -66,7 +67,7 @@ def list_calibrations():
             c = json.loads(p.read_text())
         except (OSError, ValueError):
             continue
-        if "image_points" in c:
+        if "image_points" in c and "translations" not in c:
             name = c.get("name", p.stem) if p.parent.parent != MATCHES else f"{p.parent.name} (clicked)"
             out.append({"path": rel(p), "name": name, "landmarks": len(c["image_points"])})
     return out
@@ -94,7 +95,8 @@ def list_maps():
         html = p / "animation.html"
         if p.name.endswith("_share"):
             continue
-        data = read_json(p / "paths.json") if html.is_file() else None
+        summary = p / "map_summary.json"
+        data = read_json(summary if summary.is_file() else p / "paths.json") if html.is_file() else None
         if not data:
             continue
         teams = [{"id": t["id"], "color": t.get("color")} for t in data.get("tracks", [])]
@@ -115,6 +117,40 @@ def read_json(path):
 
 
 # ---------------------------------------------------------------- jobs
+
+def wait_for_step(proc, tournament, log):
+    """Tie the macOS idle-sleep assertion to this worker, including on cancellation."""
+    guard = None
+    if tournament and sys.platform == "darwin":
+        try:
+            guard = subprocess.Popen(["/usr/bin/caffeinate", "-i", "-w", str(proc.pid)],
+                                     stdout=log, stderr=subprocess.STDOUT)
+        except OSError as exc:
+            print(f"Cannot prevent idle sleep: {exc}", file=log, flush=True)
+    try:
+        return proc.wait()
+    finally:
+        if guard is not None:
+            if guard.poll() is None:
+                guard.terminate()
+            guard.wait()
+
+
+def step_error(title, output):
+    for line in reversed(output.splitlines()):
+        if line.startswith(("Missing scoreboard.", "Auto start unclear.", "Unreadable video.")):
+            return line[:240]
+    for marker, advice in [
+        ("No space left", "Storage full. Free space and retry this match."),
+        ("Sign in", "YouTube requested sign-in. Use a saved recording or retry later."),
+        ("HTTP Error 403", "YouTube refused the transfer. Retry later or choose a local video."),
+        ("IDENTITY_UNVERIFIED", "Lovat could not confirm the match title and all six team numbers. Check the roster and scoreboard crop."),
+        ("timed out", "The connection timed out. Check the network and retry."),
+    ]:
+        if marker in output:
+            return advice
+    return f"{title} failed. Open the technical log for details."
+
 
 class Job:
     def __init__(self, name, steps, meta):
@@ -146,6 +182,9 @@ class Job:
         env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONPATH=str(ROOT))
         with self.log_path.open("a") as log:
             for step in self.iter_steps():
+                if self.meta.get("event"):
+                    with QUEUE.cv:
+                        QUEUE.cv.wait_for(lambda: self.cancelled or self.meta["event"] not in QUEUE.paused)
                 if self.cancelled:
                     step["status"] = "skipped"
                     continue
@@ -154,14 +193,25 @@ class Job:
                 log.flush()
                 with self.lock:
                     self.proc = subprocess.Popen(step["cmd"], cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT)
-                code = self.proc.wait()
+                code = wait_for_step(self.proc, self.meta.get("event"), log)
                 step["ended"] = time.time()
                 if self.cancelled:
                     step["status"] = "cancelled"
                     continue
                 if code != 0:
+                    with self.log_path.open("rb") as source:
+                        source.seek(max(0, self.log_path.stat().st_size - 16384))
+                        tail = source.read().decode(errors="replace").rsplit("===", 1)[-1]
+                    self.error = step_error(step["title"], tail)
+                    if "lovat_ocr.py" in step["cmd"] and "IDENTITY_UNVERIFIED" in tail.strip().split("\n")[-1]:
+                        d = match_dir(self.name)
+                        if not (d / "lovat.json").exists():
+                            step["status"] = "warning"
+                            self.meta["warning"] = self.error + " Tracking continued without fuel OCR. Working files retained."
+                            (d / "ocr_warning.json").write_text(json.dumps(self.meta["warning"]))
+                            self.error = None
+                            continue
                     step["status"], self.status = "failed", "failed"
-                    self.error = f"{step['title']} stopped with exit code {code}. See the log for details."
                     for rest in self.steps:
                         if rest["status"] == "pending":
                             rest["status"] = "skipped"
@@ -186,6 +236,8 @@ class JobQueue:
     def __init__(self):
         self.jobs, self.order = {}, []
         self.cv = threading.Condition()
+        self.paused = set()
+        self.closing = False
         threading.Thread(target=self.worker, daemon=True).start()
 
     def add(self, job):
@@ -198,20 +250,45 @@ class JobQueue:
     def worker(self):
         while True:
             with self.cv:
-                while not any(self.jobs[i].status == "queued" for i in self.order):
-                    self.cv.wait()
-                job = next(self.jobs[i] for i in self.order if self.jobs[i].status == "queued")
+                def available():
+                    return next((j for j in self.jobs.values() if not self.closing and j.status == "queued"
+                                 and j.meta.get("event") not in self.paused), None)
+                job = self.cv.wait_for(available)
+                job.status = "running"
             try:
                 if not job.cancelled:
                     job.run()
                     finish_meta(job)
             except Exception as e:  # keep the queue alive; report on the job
-                job.status, job.error = "failed", f"{type(e).__name__}: {e}"
+                job.status, job.error = "failed", str(e) or "Could not finish this match. Check the technical log."
+
+            finally:
+                if isinstance(job, TournamentJob):
+                    with self.cv:
+                        try:
+                            save_pending()
+                        except OSError as exc:
+                            self.paused.add(job.meta["event"])
+                            job.error = f"Could not save queue: {exc}"
+
+    def shutdown(self):
+        LIVE.stop.set()
+        if LIVE.thread and LIVE.thread.is_alive():
+            LIVE.thread.join(timeout=6)
+        with self.cv:
+            self.closing = True
+            # The last checkpoint still includes the running job. Restore it
+            # paused under a fresh attempt on the next launch.
+            for job in self.jobs.values():
+                if job.status == "running":
+                    job.cancel()
+            self.cv.notify_all()
 
     def busy(self):
-        return any(j.status in ("queued", "running") for j in self.jobs.values())
+        return any(j.status in ("queued", "running") for j in list(self.jobs.values()))
 
 
+LIVE = live_scout.Monitor()
 QUEUE = JobQueue()
 
 
@@ -222,9 +299,9 @@ def naming_flags(body):
         return []
     if mode == "quick":
         return ["--metric-steps", "800"]
-    if mode == "frozen":
+    if mode in ("frozen", "selective", "coverage"):
         return ["--appearance", "frozen"]
-    raise ValueError("Choose standard, quick or frozen robot naming.")
+    raise ValueError("Choose standard, quick, frozen, selective or coverage robot naming.")
 
 
 def plan_job(body):
@@ -325,11 +402,30 @@ def list_scouts():
             continue
         report = RUNS / f"{d.name}_scout" / "report.html"
         mp = RUNS / f"{d.name}_map" / "animation.html"
+        fuel = RUNS / f"{d.name}_balls" / "index.html"
+        legacy = RUNS / f"{d.name}_fuel" / "index.html"
         out.append({"name": d.name, "title": meta.get("title"), "status": "done" if report.is_file() else meta.get("status"),
                     "blue": meta.get("blue"), "red": meta.get("red"), "auto_start": meta.get("auto_start"),
+                    "fuel": fuel.parent.name if fuel.is_file() else None,
+                    "legacy_fuel": legacy.parent.name if legacy.is_file() else None,
+                    "can_track_fuel": (d/"video.mp4").is_file() and (d/"calibration.json").is_file()
+                                      and isinstance(meta.get("auto_start"), (int,float)),
                     "report": f"{d.name}_scout" if report.is_file() else None, "map": f"{d.name}_map" if mp.is_file() else None,
                     "calibrated": (d / "calibration.json").is_file(), "modified": (d / "match.json").stat().st_mtime})
     return sorted(out, key=lambda m: -m["modified"])
+
+
+def plan_fuel(name):
+    folder = match_dir(name)
+    meta = read_json(folder/"match.json") or {}
+    if not ((folder/"video.mp4").is_file() and (folder/"calibration.json").is_file()
+            and isinstance(meta.get("auto_start"), (int,float))):
+        raise ValueError("Fuel tracking needs the original match video, auto start and field calibration.")
+    out = RUNS / f"{name}_balls"
+    if (out/"index.html").exists():
+        raise ValueError("This match already has a fuel replay.")
+    step = ("Track fuel across the field", [python(), "-u", "fuel_tracks.py", rel(folder), "--out", rel_new(out)])
+    return Job(name, [step], dict(kind="fuel", scout=name, fuel=out.name))
 
 
 def scout_detail(name):
@@ -407,6 +503,12 @@ def plan_prepare(body):
     return Job(name, steps, {"kind": "prepare", "scout": name, "source": source})
 
 
+def require_ocr():
+    import lovat_ocr
+    if not (lovat_ocr.BINARY.is_file() and lovat_ocr.TEMPLATE.is_file()):
+        raise ValueError("Install the Lovat OCR service and template in bin/lovat first.")
+
+
 def plan_scout(name, body):
     import scout_match
     d = match_dir(name)
@@ -420,7 +522,9 @@ def plan_scout(name, body):
     for p in (ids, mp, rep):
         if p.exists():
             raise ValueError(f"runs/{p.name} already exists (this match was already scouted).")
-    cfg_path = scout_match.write_config(name, blue, red, rel(d / "calibration.json"))
+    from field_guard import checked_starts
+    starts = checked_starts(body.get("start_pixels", {}), blue + red)
+    cfg_path = scout_match.write_config(name, blue, red, rel(d / "calibration.json"), start_pixels=starts)
     meta = read_json(d / "match.json")
     py, m, cal = python(), rel(cfg_path), rel(d / "calibration.json")
     steps = [("Track robots and read bumpers", [py, "-u", "consistent_ids.py", "local", "--match", m, "--out", rel_new(ids)] + naming_flags(body)),
@@ -432,6 +536,38 @@ def plan_scout(name, body):
              ("Write the scouting report", [py, "-u", "scout_report.py", "--match", m, "--run", rel_new(ids), "--calibration", cal,
                                             "--timeline", rel(d / "timeline.json"), "--map-link", f"../{mp.name}/animation.html",
                                             "--out", rel_new(rep)])]
+    require_ocr()
+    source = meta.get("source", "")
+    video = re.search(r"(?:youtu\.be/|[?&]v=)([a-zA-Z0-9_-]{11})", source)
+    video_id = body.get("video") or (video[1] if video else "")
+    match_key = body.get("key", name)
+    if not body.get("event"):
+        # Single-match videos can have arbitrary local names. Require an exact
+        # video and roster match before attaching an offline official record.
+        for cache in sorted((RUNS / "events").glob("2026*.json")) if video_id else []:
+            try:
+                rows = event_rows({"event": cache.stem, "matches": json.loads(cache.read_text())})
+            except (OSError, ValueError):
+                continue
+            found = next((r for r in rows if r["video"] == video_id and set(r["blue"]) == set(blue)
+                          and set(r["red"]) == set(red)), None)
+            if found:
+                match_key = found["key"]
+                (d / "official.json").write_text(json.dumps(found["official"]))
+                break
+    if body.get("naming") in ("selective","coverage"):
+        cmd = next(cmd for _,cmd in steps if "identity_paths.py" in cmd)
+        cmd.extend(["--selective",match_key])
+        weights = RUNS / "crabbots" / "appearance-v2" / "best.pt"
+        if weights.is_file():
+            cmd.extend(["--appearance-weights",rel(weights)])
+        if body.get("naming")=="coverage":
+            cmd.append("--recover-coverage")
+            detector = RUNS / "crabbots" / "detector-vH2" / "best.pt"
+            if detector.is_file():
+                cmd.extend(["--vh2-weights",rel(detector)])
+    steps.insert(0, ("Read fuel and total points with Lovat OCR",
+                     [py, "-u", "lovat_ocr.py", rel(d), match_key, video_id, *blue, *red]))
     return Job(name, steps, {"kind": "scout", "scout": name, "match": m, "video": meta["video"], "start": meta["auto_start"],
                              "duration": scout_match.MATCH_S, "ids_run": ids.name, "map": mp.name, "report": rep.name})
 
@@ -484,7 +620,24 @@ def event_rows(body):
             status = "incomplete roster"
         elif not video:
             status = "no video"
-        result.append(dict(key=name, event=event, video=video, status=status, **teams))
+        official = {}
+        for side in ("blue", "red"):
+            total = row["alliances"][side].get("score")
+            breakdown = row.get("score_breakdown") or {}
+            try:
+                fuel = breakdown[side]["hubScore"]["totalCount"]
+            except (KeyError, TypeError):
+                fuel = None
+            official[side] = {k: v for k, v in (("total", total), ("fuel", fuel))
+                              if type(v) is int and v >= 0}
+            fields = (breakdown.get(side) or {}) if isinstance(breakdown, dict) else {}
+            if isinstance(fields, dict):
+                for label, field in (("foul", "foulPoints"), ("auto_tower", "autoTowerPoints"),
+                                     ("end_tower", "endGameTowerPoints"), ("adjustment", "adjustPoints")):
+                    value = fields.get(field)
+                    if type(value) is int and (value >= 0 or label == "adjustment"):
+                        official[side][label] = value
+        result.append(dict(key=name, event=event, video=video, status=status, official=official, **teams))
 
     def order(row):
         code = row["key"].split("_")[1]
@@ -527,18 +680,137 @@ def event_plan(rows):
     return rows
 
 
+def save_pending():
+    """Persist inputs, never subprocess commands. Caller holds QUEUE.cv."""
+    if getattr(QUEUE, "closing", False):
+        return
+    jobs = [j.settings() for j in QUEUE.jobs.values()
+            if isinstance(j, TournamentJob) and j.status in ("running", "queued", "failed")]
+    path = RUNS / "tournament-queue.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(jobs))
+    tmp.replace(path)
+
+
+def rebuild(settings):
+    row = settings["row"]
+    body = dict(event=row["event"], matches=[dict(key=row["key"], event_key=row["event"],
+                alliances={s: dict(team_keys=row[s]) for s in ("blue", "red")},
+                videos=[dict(type="youtube", key=row["video"] or "")])])
+    parsed = event_rows(body)[0]
+    if row.get("clip"):
+        validate_clip(row["clip"])
+        if parsed["status"] == "no video":
+            parsed["status"] = "ready"
+        parsed.update(clip=row["clip"], video="")
+    current = event_plan([parsed])[0]
+    current["official"] = row.get("official", {})
+    if current["status"] != "ready":
+        return None
+    if settings["calibration"] not in [c["path"] for c in list_calibrations()]:
+        raise ValueError("Saved calibration missing. Preview the event again.")
+    naming_flags(settings)
+    return TournamentJob(current, settings["calibration"], settings["naming"],
+                         settings["compact"])
+
+
+def restore_pending():
+    with QUEUE.cv:
+        for item in read_json(RUNS / "tournament-queue.json") or []:
+            try:
+                job = rebuild(item)
+                if job:
+                    QUEUE.paused.add(job.meta["event"])
+                    QUEUE.add(job)
+            except (ValueError, TypeError, KeyError, AttributeError) as exc:
+                print("Could not restore tournament entry:", exc)
+
+
+def control_event(action, event):
+    with QUEUE.cv:
+        jobs = [j for j in QUEUE.jobs.values() if event and j.meta.get("event") == event]
+        if not jobs:
+            raise ValueError("No matching tournament jobs.")
+        if action == "pause":
+            QUEUE.paused.add(event)
+        elif action == "resume":
+            QUEUE.paused.discard(event)
+        elif action == "cancel":
+            for job in jobs:
+                if job.status == "queued":
+                    job.cancel()
+            if not any(j.status == "running" for j in jobs):
+                QUEUE.paused.discard(event)
+        elif action == "restart":
+            for job in jobs:
+                if job.status == "failed":
+                    replacement = rebuild(job.settings())
+                    if replacement:
+                        QUEUE.add(replacement)
+                    job.status = "cancelled"
+        save_pending()
+        QUEUE.cv.notify_all()
+
+
+def clean_tournament(job):
+    """Drop only generated caches from a fresh job, after checking retained artifacts."""
+    name = job.name
+    d = match_dir(name)
+    ids, mp, rep = [RUNS / f"{name}_{s}" for s in ("ids", "map", "scout")]
+    if any(p.is_symlink() for p in (MATCHES, RUNS, d, ids, mp, rep)):
+        raise ValueError("Refusing cleanup through a symbolic link.")
+    meta = read_json(d / "match.json") or {}
+    robots = (read_json(rep / "report.json") or {}).get("robots", [])
+    teams = job.row["blue"] + job.row["red"]
+    paths = read_json(mp / "paths.json") or {}
+    if (meta.get("source") != job.meta["source"] or sorted(r["team"] for r in robots) != sorted(teams)
+            or not any(r.get("path") for r in robots)
+            or not paths.get("tracks")
+            or not (mp / "animation.html").is_file() or not (rep / "report.html").is_file()
+            or not (read_json(rep / "lovat.json") or {}).get("channels")
+            or not (rep / "scoreboard.csv").is_file()):
+        raise ValueError("Output verification failed. Preserved working files.")
+    for folder, pattern in ((d / "frames", r"f_\d+\.jpg"), (ids / "ocr_crops", r"d\d+_\d+\.jpg")):
+        if folder.is_dir() and not folder.is_symlink():
+            for p in folder.iterdir():
+                if re.fullmatch(pattern, p.name) and p.is_file() and not p.is_symlink():
+                    p.unlink()
+    for path in (d / "video.mp4", ids / "metric_net.pt", ids / "metric_embeddings.npz"):
+        if path.is_file() and not path.is_symlink():
+            path.unlink()
+    summary = {key: paths.get(key) for key in ("title", "duration")}
+    summary["tracks"] = [dict(id=t["id"], color=t.get("color")) for t in paths["tracks"]]
+    (mp / "map_summary.json").write_text(json.dumps(summary))
+    (d / "compact.json").write_text(json.dumps({"source": meta["source"], "cleaned": time.time()}))
+
+
 class TournamentJob(Job):
-    def __init__(self, row, calibration, naming):
+    def __init__(self, row, calibration, naming, compact=False):
+        self.compact = compact
         self.row, self.calibration, self.naming = row, calibration, naming
         name = row["name"]
-        source = "https://www.youtube.com/watch?v=" + row["video"]
+        source = (str(validate_clip(row["clip"])) if row.get("clip")
+                  else "https://www.youtube.com/watch?v=" + row["video"])
         prep = plan_prepare(dict(name=name, source=source))
         super().__init__(name, [], dict(prep.meta, kind="event", event=row["event"], match_key=row["key"]))
         self.steps = prep.steps
 
+    def settings(self):
+        return dict(row=self.row, calibration=self.calibration, naming=self.naming,
+                    compact=self.compact)
+
     def iter_steps(self):
+        require_ocr()
+        if match_dir(self.name).exists():
+            raise ValueError("Match folder already exists. Restart with a new attempt.")
         if shutil.disk_usage(ROOT).free < 2 * 1024**3:
+            with QUEUE.cv:
+                QUEUE.paused.add(self.row["event"])
             raise ValueError("Less than 2 GiB free. Free space and preview the event again.")
+        # Reserve a fresh directory. Even a concurrent external creator cannot
+        # turn an existing folder into a cleanup target.
+        match_dir(self.name).mkdir(parents=True, exist_ok=False)
         yield self.steps[0]
         if self.cancelled:
             return
@@ -550,11 +822,63 @@ class TournamentJob(Job):
                 raise ValueError(f"{side.title()} overlay disagrees with TBA. Check the video manually.")
         if (d / "calibration.json").exists():
             raise ValueError("Camera already configured. Continue this match manually.")
-        shutil.copyfile(ROOT / self.calibration, d / "calibration.json")
+        (d / "official.json").write_text(json.dumps(self.row["official"]))
+        if self.row.get("clip"):
+            title = re.fullmatch(r"Qualification\s+(\d+)\s+of\s+\d+", meta["title"], re.I)
+            if not title or self.row["key"] != f"{self.row['event']}_qm{int(title[1])}":
+                raise ValueError("Clip title changed. Check the recording against the schedule.")
+        from camera_shift import align
+        calibration = align(ROOT / self.calibration, d)
+        (d / "calibration.json").write_text(json.dumps(calibration, indent=2))
         scout = plan_scout(self.name, dict(self.row, naming=self.naming))
         self.meta.update(scout.meta)
+        if self.compact:
+            next(s for s in scout.steps if "identity_paths.py" in s["cmd"])["cmd"].append("--compact")
         self.steps.extend(scout.steps)
         yield from scout.steps
+        if self.compact and not self.cancelled and all(s["status"] == "done" for s in self.steps):
+            clean_tournament(self)
+            if self.row.get("clip"):
+                validate_clip(self.row["clip"]).unlink()
+
+
+def validate_clip(name):
+    folder = RUNS / "live"
+    if not re.fullmatch(r"[0-9a-f]{32}\.mp4", name):
+        raise ValueError("Invalid live recording name.")
+    path = folder / name
+    if folder.is_symlink() or path.is_symlink() or not path.is_file():
+        raise ValueError("Live recording is missing. Try the archived video.")
+    return path
+
+
+def start_live(body):
+    rows = event_rows(body)
+    if body.get("digest") != hashlib.sha256(json.dumps(rows, sort_keys=True).encode()).hexdigest():
+        raise ValueError("Schedule changed. Preview the event again.")
+    camera = body.get("calibration")
+    if camera not in [c["path"] for c in list_calibrations()]:
+        raise ValueError("Choose a saved calibration for this broadcast camera.")
+    require_ocr()
+    naming_flags(body)
+    schedule = {int(r["key"].split("_qm")[1]): r for r in rows
+                if "_qm" in r["key"] and r["status"] in ("ready", "no video")}
+
+    def enqueue(row, path):
+        with QUEUE.cv:
+            if QUEUE.closing or LIVE.stop.is_set():
+                return False
+            candidate = event_plan([dict(row, status="ready")])[0]
+            if candidate["status"] != "ready":
+                return False
+            candidate.update(clip=path.name, video="")
+            job = TournamentJob(candidate, camera, body.get("naming", "frozen"), body.get("compact") is True)
+            QUEUE.add(job)
+            save_pending()
+            return True
+
+    LIVE.start(body.get("url", ""), RUNS / "live", schedule, enqueue)
+    return LIVE.view()
 
 
 def tournament(body, start=False):
@@ -579,9 +903,17 @@ def tournament(body, start=False):
             raise ValueError("Match availability changed. Preview the event again.")
         if free < 2:
             raise ValueError("Free at least 2 GiB before starting.")
-        jobs = [TournamentJob(r, calibration, body.get("naming", "standard")) for r in eligible]
+        require_ocr()
+        jobs = [TournamentJob(r, calibration, body.get("naming", "standard"),
+                              body.get("compact") is True) for r in eligible]
         for job in jobs:
             QUEUE.add(job)
+        try:
+            save_pending()
+        except OSError as exc:
+            for job in jobs:
+                job.cancel()
+            raise ValueError("Could not save tournament queue") from exc
         return {"first": jobs[0].id, "count": len(jobs)}
 
 
@@ -632,11 +964,69 @@ class AppHandler(RunHandler):
 
     def do_GET(self):
         path = urlparse(self.path).path
+        replay = re.fullmatch(r"/runs/([A-Za-z0-9_-]+)/terrain\.(html|json)", path)
+        if replay:
+            from terrain import upgrade
+            folder = RUNS / replay[1]
+            source = folder / "paths.json"
+            if not source.resolve().is_relative_to(RUNS.resolve()):
+                return self.send_error(404)
+            data = read_json(source) if source.is_file() else None
+            if not data or data.get("identity_mode") != "team":
+                if replay[2] == "html" and (folder / "animation.html").is_file():
+                    self.send_response(302)
+                    self.send_header("Location", "animation.html")
+                    self.end_headers()
+                    return
+                return self.send_error(404, "No team paths for this match")
+            payload = json.dumps(upgrade(data), separators=(",", ":")).replace("<", "\\u003c")
+            mime = "application/json"
+            if replay[2] == "html":
+                template = (ROOT / "auto_paths_viewer.html").read_text()
+                payload = template.replace("__PATH_DATA__", payload)
+                mime = "text/html"
+            body = payload.encode()
+            self.send_response(200)
+            self.send_header("Content-Type", mime + "; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if path in ("/heatmaps", "/api/heatmaps"):
+            import heatmaps
+            from urllib.parse import parse_qs
+            if path == "/heatmaps":
+                payload = heatmaps.page()
+                mime = "text/html"
+            else:
+                prior = parse_qs(urlparse(self.path).query).get("rev", [None])[0]
+                payload = heatmaps.snapshot(RUNS, previous=prior)
+                mime = "application/json"
+            if payload is None:
+                self.send_response(204)
+                self.end_headers()
+                return
+            body = payload.encode()
+            self.send_response(200)
+            self.send_header("Content-Type", mime + "; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if path == "/auto-paths":
+            import auto_routes
+            body = auto_routes.page(auto_routes.library(RUNS)).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if path == "/api/state":
-            return self.send_json({"matches": list_matches(), "calibrations": list_calibrations(),
+            return self.send_json({"live": LIVE.view(), "matches": list_matches(), "calibrations": list_calibrations(),
                                    "videos": list_videos(), "identity_runs": list_identity_runs(),
                                    "maps": list_maps(), "scouts": list_scouts(), "reports": list_reports(),
-                                   "platform": platform.system(), "busy": QUEUE.busy(),
+                                   "platform": platform.system(), "busy": QUEUE.busy(), "paused": list(QUEUE.paused),
                                    "jobs": [QUEUE.jobs[i].view(tail=0) for i in reversed(QUEUE.order)]})
         if path.startswith("/api/scout/"):
             try:
@@ -660,20 +1050,26 @@ class AppHandler(RunHandler):
             return self.send_json({"error": "Forbidden"}, 403)
         try:
             data = self.body()
+            if path == "/api/live/start":
+                return self.send_json(start_live(data))
+            if path == "/api/live/stop":
+                LIVE.stop.set()
+                return self.send_json(LIVE.view())
             if path in ("/api/event/preview", "/api/event/start"):
                 return self.send_json(tournament(data, path.endswith("/start")))
-            if path == "/api/event/cancel":
-                with QUEUE.cv:
-                    for job in QUEUE.jobs.values():
-                        if job.status == "queued" and job.meta.get("event") and job.meta["event"] == data.get("event"):
-                            job.cancel()
+            if path in ("/api/event/pause", "/api/event/resume", "/api/event/restart", "/api/event/cancel"):
+                control_event(path.split("/")[-1], data.get("event"))
                 return self.send_json({"ok": True})
             if path == "/api/jobs":
                 return self.send_json(QUEUE.add(plan_job(data)).view())
             if path.startswith("/api/jobs/") and path.endswith("/cancel"):
                 job = QUEUE.jobs.get(path.split("/")[3])
                 if job:
-                    job.cancel()
+                    with QUEUE.cv:
+                        job.cancel()
+                        if isinstance(job, TournamentJob):
+                            save_pending()
+                        QUEUE.cv.notify_all()
                 return self.send_json({"ok": True})
             if path == "/api/scout":
                 with QUEUE.cv:
@@ -683,12 +1079,13 @@ class AppHandler(RunHandler):
                     return self.send_json(QUEUE.add(job).view())
             if path.startswith("/api/scout/") and path.endswith("/calibrate"):
                 return self.send_json(calibrate(path.split("/")[3], data))
-            if path.startswith("/api/scout/") and path.endswith("/start"):
+            if path.startswith("/api/scout/") and path.endswith(("/start", "/fuel")):
                 with QUEUE.cv:
                     name = path.split("/")[3]
                     if any(j.name == name and j.status in ("running", "queued") for j in QUEUE.jobs.values()):
                         raise ValueError("That match is already queued.")
-                    return self.send_json(QUEUE.add(plan_scout(name, data)).view())
+                    job = plan_fuel(name) if path.endswith("/fuel") else plan_scout(name, data)
+                    return self.send_json(QUEUE.add(job).view())
             if path == "/api/share":
                 z = make_share_zip(str(data.get("map", "")))
                 if data.get("reveal", True):
@@ -704,6 +1101,7 @@ class AppHandler(RunHandler):
 
 def serve(port=0):
     """Start the server on 127.0.0.1 (port 0 = any free port). Returns (server, url)."""
+    restore_pending()
     server = ThreadingHTTPServer(("127.0.0.1", port), partial(AppHandler, directory=str(UI)))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server, f"http://127.0.0.1:{server.server_address[1]}/"
