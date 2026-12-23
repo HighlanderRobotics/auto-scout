@@ -2314,6 +2314,19 @@ Everything in a Lovat report is built from three inputs:
 | Run | Model | Changes | Correct names | Boxes in the right place | Cost per frame | Cost per match (840 frames) |
 |---|---|---|---|---|---|---|
 | [Glendale QM9 timing](docs/qm9-cuda.md) | Frozen ResNet18 on Apple M2 | 825 prepared frames, compact report | Unscored | 5,506 detections before bridging, accuracy unscored | $0 API | [142.363 s first run](results/qm9_mps.json), [89.064 s repeat](results/qm9_mps_repeat.json) |
+| [Corner track recovery](#corner-track-recovery) | Reconnect tracks using paired bumper reads and corner detections | Seven Glendale matches | 43 positions added, 33,559 source boxes preserved | 95.86% map, 91.03% candidates | $0 API | About 78 s of CPU OCR across seven cached matches |
+| [Short gaps and corner identities](#short-gaps-and-corner-identities) | Check inferred positions and replay camera disagreements | Seven Glendale matches | 7,838 adjusted mask samples, 2,298 corner reads | 5.89 to 4.46 inches on changed samples | $0 API | 232 s CPU for registered OCR across seven cached matches |
+| [Track-guided box recovery](#track-guided-box-recovery) | Match unused detector outputs to supported paths | Seven Glendale matches | 31 more candidates, 33,559 source boxes preserved | 91.12% candidates, 162 of 168 center hits | $0 API | 0.71 s median including cache reads |
+| [Narrow corner boxes](#narrow-corner-boxes) | Recover partial robot views during interior gaps | Seven Glendale matches | 34 positions, 15 new candidates, 33,559 source boxes preserved | 95.96% mapped, 91.16% candidates | $0 API | Median 0.42 s with cached inputs |
+| [Check for foreground changes](#verify-weak-detections-against-the-field-background) | Score unused boxes with a leave-one-match-out classifier | Seven Glendale matches | 39 optional candidates, zero additional center hits | 91.16% before, 91.27% experimental | $0 API | 14.21 s median feature extraction per match |
+| [Cross-match appearance check](#cross-match-appearance-check) | Recognize repeated teams from other matches | Seven Glendale matches | 2,250 confident matches with exact local reads, 3,968 additional appearance checks | QM69 withheld conflicts 6 to 5 | $0 API | Offline with cached S4 features |
+| [Appearance during OCR gaps](#appearance-during-ocr-gaps) | Repeated gallery matches and disagreement veto | Seven Glendale matches | 33,559 source boxes and all mapped positions retained | 43 disagreements in 5,918 reads at one second and 50 at five seconds | $0 API | Offline five-fold evaluation |
+| [Hidden start estimates](#hidden-start-estimates) | Estimate a far trench start after a delayed exit | Seven Glendale matches | 128 low-confidence estimates in QM38, unchanged source boxes and identity scores | 95.73% map including estimates, 91.03% candidates | $0 API | Offline replay |
+| [Far lane sightings](#far-lane-sightings) | Pair corner robot boxes with bumper stripes | Seven Glendale matches | 163 extra candidates, 33,559 original boxes preserved | 91.03% candidates, 95.36% map | $0 API | About 1.5 s for all seven from cache including controls |
+| [Glendale identity replay](#glendale-identity-replay) | Recover isolated track fragments and check crossings | Seven Glendale matches | 33,559 original boxes unchanged, 97 to 55 disagreements with 5,918 withheld reads | 95.36% map, 90.55% candidates | $0 API | Offline replay, QM69 identity features took 257 s on the test Mac |
+| [Guided detection](#guided-detection-and-blind-review) | High-resolution vH2 on 1,646 missing sightings | Seven Glendale matches | Detector-only audit on unchanged maps | 30,995 candidates, 90.55% | $0 API | 38.29 s median concurrent inference |
+| [Parallax fusion](#parallax-fusion) | Main and two corner views, gap-only merge | Seven Glendale matches | All 33,559 original boxes retained | 90.45% candidates, 95.25% map coverage | $0 API | Median extra 189 s main, 500 s corners in concurrent runs |
+| [Parallax benchmark](#parallax-benchmark) | Experimental main-camera V5 fusion | QM38 and QM57 pilot | 38 of 42 marked centers for baseline and combined | 7,911 to 7,940 candidate slots of 9,780 | $0 API | 181–188 s extra per match on the test Mac |
 | [Continuity repair](#continuity-repair) | Rejoin detector fragments and repair short jumps | Seven full replays | 33,559 original boxes, 4,518 of 4,872 masked positions within 1 m | 95.16% map coverage, 96.29% teleop | $0 API | Under 0.2 s per replay for refinement |
 | [Lower-camera recovery](#lower-camera-recovery) | Extended coverage + far-side bumper estimates | Seven full replays | 33,559 source boxes and all prior positions unchanged | 93.83% map coverage, 95.33% teleop | $0 API | 12–15 s per match for separate frame reads |
 | [Extended coverage](#extended-coverage) | Local detector + CrabBots vH2 + gallery | 5,705 frames from seven Glendale qualifications | 33,559 original boxes preserved | 87.54% candidate slots and 92.03% map including estimates | $0 API | median 225.7 s added detector time |
@@ -2759,4 +2772,236 @@ To reproduce, rerun the lower-camera evaluation with --refine in a new output di
 
 ```sh
 .venv/bin/python evaluate_continuity.py runs/lanes runs/refined "$ROOT/runs"
+```
+
+## Parallax benchmark
+
+The [two-match pilot](results/glendale_parallax_pilot.csv) uses identical 815-frame main-camera intervals. V5 at 960 pixels contributed 29 net candidate slots and zero additional hits on the existing center annotations. The three-model replay of QM57 retained all 4,188 original boxes according to compare_local. Its map stayed at 4,001 of 4,890 positions. Four more samples used an estimated identity in place of motion. The detector took 180.65 seconds on QM57 including first inference, and 187.82 seconds on QM38 with concurrent work. Keep these development runs separate from a full seven-match result.
+
+Use [Team Paradox's published checkpoints](https://huggingface.co/collections/TeamParadox/parallax) separately and check their respective licenses. The scripts use local, hash-checked weights. For identity features, put a compatible [Parallax source tree](https://github.com/Paradox2102/frc-vision-scorer) on PYTHONPATH with its inference dependencies. The model scripts require a vision environment with PyTorch and Ultralytics. ROOT points at the Auto Scout archive. Set NEW to a fresh output folder. DET points to the existing vH2 frame cache. MODELS contains the downloaded files.
+
+```sh
+python parallax_detector.py "$ROOT" "$MODELS/det_v5_main_yolo26l.pt" "$NEW/main"
+python evaluate_parallax.py "$ROOT/runs" "$DET" "$NEW/main"
+python parallax_identity.py "$ROOT" "$MODELS" "$NEW/main" "$NEW/features" --matches 57
+```
+
+To compare mapped positions, add --parallax "$NEW/main" to the chronological continuity replay. Bumper detections supply color only, and each can support at most one whole robot. Feature extraction retains unmatched and declined readings for audit. It does not change the default tracker.
+
+For an independent identity evaluation, use score_visible_identity.py with a map directory and a reference CSV. Annotate every roster slot for the seven replays at 5 Hz without seeing model predictions. Fields are qm,frame,team,status,x_in,y_in. Use visible with the floor center in inches, hidden or absent with empty coordinates. The scorer matches within one meter by location alone before testing the name. Missing positions count against correct time. Incorrect names count against visible time. A complete trace and independent review of visibility are required before quoting the 90% and 1% metrics.
+
+## Parallax fusion
+
+The [main comparison](results/glendale_parallax_main.csv) counts unique candidates per frame after screening. The local and vH2 pair reached 29,966 slots. Requiring motion support on both sides of a weak box recovered 208 slots. With V5 as well, 30,333 slots had candidates. The 35-frame center check stayed at 161 of 168. That check did not sample any of the 208 recovered detections.
+
+[Corner fusion](results/glendale_parallax_corners.csv) requires both a robot and an associated bumper. Time-blocked registration accepted 11 of 14 cameras. New observations need nearby corroboration in another frame and must clear existing detections by 40 inches. These views added 627 candidates to reach 30,960 of 34,230 slots. A candidate can still be a false positive or an undetected duplicate. Replay timing includes overlapping local jobs, with 189.23 seconds median for the main pass and 499.53 seconds median for both corners. Live turnaround remains unverified.
+
+The [gap-only merge](results/glendale_parallax_merge.csv) retains original mapped samples and checks agreement at boundaries, obstacles, speed and separation. This prevented loss of 181 samples in QM50. Adding the main pass first recovered 30 positions and then adding corner results recovered two more. Aggregate coverage reached 32,604 positions. The 98% and 93% targets require 942 and 874 more positions respectively. All six teams count throughout QM57, including 696 despite a possible absence and an apparent referee misidentification.
+
+For the offline identity experiment, parallax_relabel.py jointly chooses among six assignments per alliance. Appearance alone cannot start a correction. The full QM57 experiment reduced disagreement with 805 strict bumper reads from 24 to 15 in five folds withholding one-second blocks. These are machine reads, with appearance features still available. The three conflicts after using all reads describe fit only. No percentage here establishes correct or incorrect identity time on visible robots. review_crossings.py checks that every per-frame position is preserved before generating a local replay.
+
+Use new output directories for both chronological runs. In the earlier evaluate_dense.py command include --lane-frames, --refine, --parallax and --temporal. Repeat with --corners pointing to the parallax_corner.py cache. Run merge_replays.py first with the earlier continuity maps and main replay, then with that output and the corner replay. Pass the final maps to parallax_relabel.py with --holdout.
+
+## Guided detection and blind review
+
+The [high-resolution pass](results/glendale_guided.csv) asks for a crop only if every existing detection can be matched to a different mapped position within 36 inches. The remaining positions define up to one query per team per frame. The 384 × 256 crops use native broadcast pixels and a 576-pixel detector input. A qualifying box needs the expected alliance, an unclipped outline, a plausible field location within 22 inches of the query and separation from other candidates. There were 27 additions at 0.30 confidence and [another eight](results/glendale_guided_scales.csv) with overlapping detections of the same color at both resolutions. None were on the original spot-check frames. Map coordinates were unchanged. Guided detections use estimated positions to choose the crop, so they cannot independently validate the map.
+
+The [initial identity check](results/glendale_identity_pilot.csv) covers QM38 and QM57. Withholding one-second blocks of strict reads in five folds gave 44 conflicts before relabeling and 18 afterwards. There were 26 fixes and zero new conflicts. This is a selected sample with legible bumpers. It cannot establish accuracy over visible time.
+
+Add --save-direct to the evaluate_dense.py corner replay to write the direct folder. Use guided_detection.py with the merged maps, per-frame direct candidate lists and an empty output path. Run guided_infer.py with the matches directory, vH2 weights, query folder and output path using the vision environment. Pass the maps, original candidate lists, inference folder and a new output path to score_guided.py. The optional --full argument takes the vH2 full-view cache.
+
+Use identity_benchmark.py with merged maps, S1/S4 features, main V5 cache, matches directory and a new output path. It compares raw boxes and coordinates, writes per-match replay pages and reports both fixed and introduced disagreements. For a blind trace run blind_review.py with the matches directory, maps and an output HTML path. Only the calibration transforms, rosters and local frame paths enter the page. Mark the floor center, use hidden for actual occlusion and leave unresolved frames blank. Browser storage is local. Export CSV for score_visible_identity.py. The replay review pages show predictions and should stay separate from blind annotation.
+
+## Glendale identity replay
+
+Run the [fragment recovery](results/glendale_fragments.csv) on the merged maps and the synchronized direct candidate cache. The pass searches backward from the next known position following a gap of at least three seconds. It requires at least five isolated same-color boxes, at least 40% support and no more than two seconds between anchors. It checks field obstacles, separation and speed. It leaves the unsupported start of a gap blank. In QM61 this added 33 corner detections and five motion estimates to the map for 4964. These boxes were already counted by the detector. Map availability reached 32,642 of 34,230 scheduled positions. Direct candidate availability stayed at 30,995. A separate two-sided image template experiment returned just 11 matches at a correlation threshold of 0.70 across 1,611 remaining crop queries. We excluded them from both totals.
+
+For team assignment, the solver can now follow a single swapped pair for up to three seconds after corroboration when the tracks meet again. It requires three directed number reads spanning at least one second, continuous positions and a shorter crossing than keeping the same labels at the boundary. This change was developed on QM61. Use a new event to test generalization.
+
+The [identity replay](results/glendale_identity.csv) checks two samples in five folds. Each fold withholds every fifth one-second block of Parallax number reads, including its use in building the appearance gallery. The base maps, detector boxes and visual embeddings remain available. The strict sample requires an unambiguous association within 24 inches. The broader sample selects exact roster reads with the expected alliance and confidence at least 0.98 before inspecting map locations. Duplicate reads of the same team in one frame are excluded. The scorer pairs positions one-to-one within one meter without using team names to choose pairs. Unmatched reads are separate from disagreements. Both samples favor legible numbers. Neither measures accuracy over all visible time.
+
+Of 5,845 strictly associated reads, conflicts fell from 62 to 24. The correction resolved 38 and introduced zero on that sample. Of 5,918 broader reads, disagreements fell from 97 to 55 (0.93% after), with 26 unmatched and 5,837 in agreement. QM57 and QM61 accounted for 33 of the 55 remaining disagreements. All 33,559 original boxes were retained. The fully fitted replays changed 656 team assignments in seven intervals and preserved every position from the fragment pass.
+
+Use fresh output folders. The following commands assume the caches from Parallax fusion. The dashboard uses the versioned results by default. To review another run, supply --results with a directory containing the six matching score tables, including the fragment and identity scores copied from their respective output folders.
+
+```sh
+python fragment_recovery.py "$MERGED" "$DIRECT" "$NEW/fragments"
+python lane_sightings.py "$NEW/fragments" "$DIRECT" "$SCALES" "$CORNERS" "$NEW/lanes"
+python hidden_start.py "$NEW/fragments" "$DIRECT" "$SCALES" "$NEW/lanes" "$ROOT/matches" "$NEW/starts"
+python check_hidden_start.py "$NEW/fragments" "$ROOT/matches" "$NEW/controls.csv"
+python identity_benchmark.py "$NEW/starts" "$NEW/features" "$NEW/main" "$ROOT/matches" "$NEW/review" --lanes "$NEW/lanes"
+python blind_review.py "$ROOT/matches" "$NEW/fragments" "$NEW/review/Trace.html"
+python glendale_dashboard.py "$NEW/review"
+```
+
+## Far lane sightings
+
+The [far lane check](results/glendale_lane_sightings.csv) uses SCALES from score_guided.py with both resolutions and CORNERS from parallax_corner.py. Keep its scores.csv as glendale_lane_sightings.csv with the other dashboard results. Replay pages with lane data show the additional boxes in yellow. The field location comes from the lane estimate. A candidate requires a current corner robot box, its own paired bumper of the expected alliance, proximity to a measured stripe or its one-frame midpoint and overlap with another frame. Reject duplicates by both pixel overlap and a 40-inch field exclusion. No change is made to map positions or labels.
+
+QM50 added nine, QM57 added 17 and QM69 added 137 for a total of 31,158 of 34,230 possible detections. Circular shifts of the corner cache by minus and plus 200 frames returned two and zero respectively. These controls test timing dependence and cannot measure precision. The main-view center check stayed at 161 of 168. Three new corner boxes occurred on those frames, outside the annotated camera. This experiment uses the existing offline caches and does not establish live turnaround.
+
+## Hidden start estimates
+
+The optional [opening pass](results/glendale_hidden_start.csv) assumes that one missing robot stayed near the starting line behind the hub until emerging in the far trench. It requires a delayed continuous exit with at least two confident named samples. A prior main-view detection in the lane, another mapped robot in the proposed path, appreciable foreground changes on either side of the hub or no visible movement at the exit veto the estimate. Movement entirely inside the occlusion remains possible. The thresholds were developed on Glendale footage with the 2026 layout at 5 Hz.
+
+Only QM38 team 9772 qualified. The first 25.6 seconds are explicitly tagged hidden_start and low confidence. The maximum fraction of changed pixels in the sampled strips was 7.2% before emergence and 38.5% in the exit strip afterward. These 128 estimated positions raised the map total from 32,642 to 32,770 of 34,230. They provide no additional direct detections. QM57 team 696 has no supported exit and receives no new positions. Use the original fragment maps to omit the assumption. The dashboard expects the starts score table under glendale_hidden_start.csv.
+
+The [masked opening check](results/glendale_hidden_controls.csv) removes earlier positions from other tracks, omits detector vetoes and tests the first eligible exit for each team. Only two other tracks fit. The motion and collision checks rejected QM61 team 4964. In QM57 team 8533, 64 of 67 withheld detector or camera positions were within one meter, with a median distance of 28.76 inches. These machine references are correlated within one track. They cannot establish actual opening accuracy or visible identity accuracy.
+
+## Appearance during OCR gaps
+
+The optional visual mode lets repeated appearance matches support a crossing when no new number is legible. It compares each crop to confirmed same-match references from more than five seconds away. A crop needs similarity of at least 0.78 and a lead of 0.22 over the next team, or similarity of 0.68 with a lead of 0.30. Four compatible observations in a nine-frame window are required. Contradictory number reads can veto support. The solver rejects an entire edit when consecutive appearance matches support keeping a robot's original name. Visual votes never enter the reference counts.
+
+The [appearance check](results/glendale_appearance_probe.csv) uses five folds that hide every fifth five-second block of Parallax bumper results before building the gallery. Of 5,918 readable samples, 4,502 matched the hidden read, zero contradicted it and 1,416 received no visual prediction. This experiment uses the robot crops and same-match roster. Legible numbers can still appear in the crops. The tracking comparison also retains the base maps and their existing identity information. It measures the effect of withholding this particular reader's output, without simulating a camera outage.
+
+The [one-second visual replay](results/glendale_visual_1s.csv) reduced disagreements from 55 to 43. Both versions left 26 readings unmatched. The fully fitted output relabeled 739 positions in nine intervals without changing coordinates.
+
+In the [five-second baseline](results/glendale_identity_5s.csv), 90 reads disagreed with the map. [Repeated appearance support](results/glendale_visual_5s.csv) reduced this to 50. A trial without the consecutive-frame veto introduced a new strict conflict at QM69 frame 386. The final rule introduced none on the strictly associated subset. The thresholds were tuned on these matches, so these are development results. Use an independent event and blind traces to estimate accuracy across visible time.
+
+Run the following after the hidden start pass, using a fresh output folder for each benchmark. Copy each scores.csv to its corresponding filename in the results directory. The five-second baseline omits --visual. The one-second baseline is the original identity replay. The visual dashboard expects all four score tables and the appearance check alongside the existing detection and map results.
+
+```sh
+python appearance_probe.py "$NEW/starts" "$NEW/features" "$NEW/main" "$NEW/probe.csv"
+python identity_benchmark.py "$NEW/starts" "$NEW/features" "$NEW/main" "$ROOT/matches" "$NEW/long" --seconds 5
+python identity_benchmark.py "$NEW/starts" "$NEW/features" "$NEW/main" "$ROOT/matches" "$NEW/long_visual" --visual --seconds 5 --lanes "$NEW/lanes"
+python identity_benchmark.py "$NEW/starts" "$NEW/features" "$NEW/main" "$ROOT/matches" "$NEW/short_visual" --visual --seconds 1 --lanes "$NEW/lanes"
+python blind_review.py "$ROOT/matches" "$NEW/starts" "$NEW/short_visual/Trace.html"
+python glendale_dashboard.py "$NEW/short_visual" --visual
+```
+
+## Corner track recovery
+
+Run the local S1 reader on paired corner boxes when there are open slots. The [map extension](results/glendale_corner_track.csv) accepts a single same-color track between closely aligned endpoints, with at least two exact high-confidence reads of its team and camera observations for at least 40% of the missing frames. The field search limits adjustments to nine inches at observations and 21 inches elsewhere. It checks obstacles, speed and proximity to other mapped robots. Raw camera locations remain attached to the output.
+
+Only QM57 changed. Team 10166 gained 19 corner observations and 24 motion estimates over frames 629–671. Three consecutive bumper reads supported the association. Shifting the number timestamps by 200 frames in either direction prevented recovery. All 45 readable main-view checks in that window still agreed with the map, but they did not independently establish the missing team's identity. The seven matches now have 32,813 of 34,230 scheduled positions. This result includes the low-confidence hidden start. Direct counts remain frozen to avoid double counting.
+
+The [partial box experiment](results/glendale_corner_partial.csv) returned ten candidate additions from 2,479 queries. Circular time shifts returned 16 and 15. Exclude this method from coverage. Its score table is retained to document the failed control.
+
+BASE is the synchronized pre-fusion map directory used to register the corner cameras. The first command needs the vision environment and the Parallax source tree on PYTHONPATH. Use fresh output directories. Save the track scores as glendale_corner_track.csv in the visual dashboard results directory. Run the review command for each match whose map changed.
+
+```sh
+python corner_digits.py "$ROOT/matches" "$MODELS/s1_digits.pt" "$DIRECT" "$SCALES" "$NEW/lanes" "$CORNERS" "$NEW/reads"
+python corner_track.py "$NEW/short_visual" "$BASE" "$CORNERS" "$NEW/reads" "$NEW/tracks"
+python corner_partial.py "$NEW/tracks" "$DIRECT" "$SCALES" "$NEW/lanes" "$CORNERS" "$NEW/reads" "$NEW/partial"
+python review_crossings.py "$NEW/starts/57.json" "$NEW/short_visual/57.json" "$ROOT/matches/2026cagle_qm57/frames" "$NEW/short_visual/QM57.html" --lanes "$NEW/lanes/57.json" --extra "$NEW/tracks/57.json"
+python glendale_dashboard.py "$NEW/short_visual" --visual
+```
+
+## Short gaps and corner identities
+
+The [velocity pass](results/glendale_velocity.csv) adjusts 611 existing estimates. A cubic curve uses the robot's speed entering and leaving a gap of up to nine frames at 5 Hz. Blend 60% of its displacement from the straight line, reject terrain crossings and speeds over 36 inches per sample, and skip the gap if any adjustment exceeds 20 inches or either path comes within a meter of another mapped robot. Keep the old location in linear_inches. The detector boxes, names and coverage totals stay fixed.
+
+The [masked position test](results/glendale_velocity_mask.csv) hid one second at a time between observations. Of 9,050 masked samples, 7,838 changed. Mean distance to the withheld observations fell from 5.89 to 4.46 inches on that subset. These are detector positions on relatively clear paths. Actual occlusions can be harder. The [main-camera replay](results/glendale_velocity_holdout.csv) kept 43 disagreements for one-second gaps and 50 for five-second gaps with 26 unmatched in each. The checks run before adding corner tracks. A rejected [separation rule](results/glendale_separation.csv) reduced overlaps below 16 inches from 278 to 59 but [increased errors](results/glendale_contact_mask.csv) from 11.10 to 14.00 inches on its 52 changed samples. It also [introduced disagreements](results/glendale_separation_holdout.csv).
+
+The [camera audit](results/glendale_corner_audit.csv) used 5,920 paired crops from registered views, including times when all six robots were mapped. Keep a unique exact roster number per team and frame at confidence 0.98 or above. Assign positions by distance within one meter before checking the names. Both maps had 57 disagreements and 94 unmatched out of 2,298 reads. Excluding team-times with the same number readable from the main camera left 47 disagreements and 83 unmatched out of 1,498. QM50 alone accounts for 58 unmatched. Projection error can look like an identity error. The cameras share registration and tracking inputs. Neither set measures all visible time.
+
+Use fresh outputs with the directories from the preceding experiments. Only the first command needs the local vision environment and Parallax reader. The two separation commands and the mask without --velocity reproduce the rejected control.
+
+```sh
+python corner_digits.py "$ROOT/matches" "$MODELS/s1_digits.pt" "$DIRECT" "$SCALES" "$NEW/lanes" "$CORNERS" "$NEW/registered" --registered "$BASE"
+python velocity_bridge.py "$NEW/tracks" "$NEW/velocity"
+python contact_mask.py "$NEW/tracks" "$NEW/mask.csv" --velocity
+python separation_audit.py "$NEW/starts" "$NEW/features" "$NEW/main" "$NEW/holdout.csv" --velocity
+python separate_tracks.py "$NEW/tracks" "$NEW/separated"
+python contact_mask.py "$NEW/tracks" "$NEW/control.csv"
+python separation_audit.py "$NEW/starts" "$NEW/features" "$NEW/main" "$NEW/control_holdout.csv"
+python velocity_bridge.py "$NEW/short_visual" "$NEW/blind_velocity"
+python corner_audit.py "$BASE" "$NEW/short_visual" "$NEW/blind_velocity" "$CORNERS" "$NEW/registered" "$NEW/features" "$NEW/main" "$NEW/camera.csv"
+python corner_relabel.py "$BASE" "$NEW/starts" "$CORNERS" "$NEW/registered" "$NEW/features" "$NEW/main" "$NEW/linked"
+```
+
+The [second identity pass](results/glendale_corner_link.csv) favors mutually unique paths within 36 inches between adjacent frames. It accepts changes lasting up to 15 seconds with at least four frames of supporting numbers, no conflicting associated number on a changed slot and fewer implausible jumps. Corner votes fill only missing main votes where the nearest mapped robot is within 24 inches, matches the alliance, and leads the next closest by at least 12 inches. Names assigned by elimination are estimates.
+
+Hide numbers from both cameras in the same time blocks, rebuilding the main appearance gallery for each fold. With one-second gaps, corner disagreements fell from 57 to 39 out of 2,298. All 18 improvements came from QM61. Main disagreements rose from 43 to 45 out of 5,918 due to QM38. With five-second gaps, corner disagreements fell from 57 to 54 and main disagreements stayed at 50. Unmatched counts held at 94 corner and 26 main. These samples overlap. Do not pool them. The fitted pass changed 114 names in the first 12 seconds of QM61 only. It preserved all 33,559 source boxes. Keep this experiment separate pending independent validation.
+
+Copy linked/scores.csv to the dashboard results as glendale_corner_link.csv alongside glendale_velocity_mask.csv and glendale_corner_audit.csv. Generate the supplemental replay before rebuilding the visual dashboard.
+
+```sh
+python review_crossings.py "$NEW/short_visual/61.json" "$NEW/linked/61.json" "$ROOT/matches/2026cagle_qm61/frames" "$NEW/short_visual/QM61-corner.html"
+python glendale_dashboard.py "$NEW/short_visual" --visual
+```
+
+## Track-guided box recovery
+
+The [recovery pass](results/glendale_track_candidates.csv) looks for actual robot boxes in frames with fewer detections than mapped positions. It uses a one-to-one assignment and requires a nearby same-color observation scoring above 0.4 on both sides within one second. An unused detector box must match the alliance, clear other mapped robots by 23 inches and land within 16 inches of the unmatched path. Screen for duplicates by field distance and image overlap. The hidden start cannot guide a recovery. Keep the guiding team separate from the detector observation.
+
+The replay added 16 vH2, three Parallax main and 12 paired corner candidates. Totals reached 31,189 of 34,230 scheduled robot samples. Coverage of estimated positions stayed at 32,813. The small labeled main-camera check increased from 161 to 162 of 168 centers with a new hit in QM38 frame 35. Circularly shifting the unused candidate pool by −200, +200, −81 and +81 frames yielded 1, 1, 3 and 0 additions respectively. These controls test timing dependence, leaving overall precision unknown.
+
+The [guarded identity test](results/glendale_corner_guard.csv) additionally requires two different frames in which corner digits fill missing main votes and support the proposed change. This removed the two additional QM38 disagreements. The one-second main check now stays at 43 of 5,918 and the corner check improves from 57 to 39 of 2,298. Five-second counts stay at 50 for main and improve from 57 to 54 for corners. All reductions came from QM61. These are development results on overlapping camera samples. Correct and incorrect identity time still require independent visibility traces.
+
+Use the preceding commands for the velocity maps and the guarded corner replay. VH points at the dense vH2 detector cache. Copy the two new scores tables from boxes and linked to the dashboard results directory as glendale_track_candidates.csv and glendale_corner_guard.csv. Use --candidates with the corresponding match file for each replay.
+
+```sh
+python track_candidates.py "$NEW/velocity" "$BASE" "$DIRECT" "$SCALES" "$NEW/lanes" "$VH" "$NEW/main" "$CORNERS" "$NEW/boxes"
+python review_crossings.py "$NEW/starts/38.json" "$NEW/short_visual/38.json" "$ROOT/matches/2026cagle_qm38/frames" "$NEW/short_visual/QM38.html" --lanes "$NEW/lanes/38.json" --candidates "$NEW/boxes/38.json"
+python glendale_dashboard.py "$NEW/short_visual" --visual
+```
+
+### Time per Glendale match
+
+The [timing table](results/glendale_parallax_timing.csv) uses seconds. Each serial subtotal sums the archived app, vH2, gallery extraction, Parallax main and corner detectors, guided crops, both corner number passes, main number and appearance extraction, and cached box recovery for the same match. QM61 includes the first 80 frames before the identity job resumed. Median subtotal was 26 minutes 4 seconds, ranging from 21 minutes 35 seconds to 40 minutes 13 seconds. The archived app median was 4 minutes 3 seconds. The median interval excluding the overnight break after QM52 was 8 minutes 35 seconds.
+
+The subtotal reconstructs separate experimental stages. Some ran concurrently with other work, some repeated crops, and some reused earlier outputs. It excludes evaluation folds, unlogged setup, map postprocessing and review rendering. It does not measure wall time for an integrated release. Box recovery was timed separately by loading cached inputs and running proposals and recover once without the negative controls. The median was 0.713 seconds including input reads and 0.454 seconds after loading. All seven additions files reproduced exactly. The largest median components were lower-camera detection at 499.53 seconds and main-camera number and appearance extraction at 327.69 seconds.
+
+## Narrow corner boxes
+
+The [seven-match test](results/glendale_narrow_camera.csv) examines gaps between two positions near the alliance's far trench. Only calibrated corner cameras qualify. The paired robot and bumper must each score at least 0.45. The minimum widths are 24 and 18 pixels, respectively. Reject multiple plausible candidates, competing mapped robots within 30 inches and breaks in box overlap or motion. At least 65% of the missing frames need measurements. One exact team number and a second roster assignment within one character on another frame must both reach 0.98 confidence within one second. Any opposing exact read vetoes the repair.
+
+Use the existing terrain route solver with an optional handoff at the ends. An observation within two samples of an endpoint can act as a soft constraint when its projected location is too far from that endpoint. Require the adjusted path to stay within one meter of every measurement, with no step over 36 inches. The raw projection remains available in measurement_inches. These estimates inherit camera calibration error and may include partial robot views.
+
+Only QM42 changed. Team 8033 gained frames 31–64, including 31 frames with corner observations and three motion estimates. The 15 additional direct candidates passed adjacent box overlap, field separation, image overlap and alliance capacity checks. Existing observations are unchanged. The exact number read on frame 62 contributed to this decision. During the repaired interval 18 main number checks continued to agree and the number of unmatched corner reads fell from one to zero out of 50. Those corner reads helped fit the track.
+
+Four circular shifts of the projected corner observations and numbers returned no repairs. Separate tests hid nonoverlapping interiors of 10 or 34 frames from the path solver while retaining endpoint positions, the original calibration, other robots and all camera observations. The comparison uses high-confidence original positions inside recovered paths. In the two-second test, 221 of 227 checks across 28 segments were within a meter, with a mean distance of 12.48 inches. In the 6.8-second test, 102 of 105 checks across six segments were within a meter, with a mean distance of 12.40 inches. All misses came from team 8533 in QM57 at frames 629–634. The tests overlap and only score eligible recovered sections. They cannot establish independent identity accuracy.
+
+Totals reached 32,847 estimated map positions and 31,204 direct candidates out of 34,230 scheduled robot samples. Repeating the recovery without the mask tests or controls reproduced the saved maps and additions. Median elapsed time including cached input reads was 0.422 seconds. QM42 took 0.754 seconds. This measurement excludes detector and number inference.
+
+Use velocity maps, registered digits and the preceding candidate outputs. Copy narrow/scores.csv to results/glendale_narrow_camera.csv for the visual dashboard. The supplemental replay shows the original observations in cyan, newly counted boxes in pink and positions as field percentages.
+
+```sh
+python narrow_camera.py "$NEW/velocity" "$BASE" "$CORNERS" "$NEW/registered" "$DIRECT" "$SCALES" "$NEW/lanes" "$NEW/boxes" "$NEW/narrow"
+python review_crossings.py "$NEW/velocity/42.json" "$NEW/velocity/42.json" "$ROOT/matches/2026cagle_qm42/frames" "$NEW/short_visual/QM42-narrow.html" --extra "$NEW/narrow/42.json" --candidates "$NEW/narrow/boxes_42.json"
+python glendale_dashboard.py "$NEW/short_visual" --visual
+```
+
+## Verify weak detections against the field background
+
+The [window test](results/glendale_windows.csv) uses a linear classifier trained locally on six matches, rotating the seventh out of training. Sample a main-camera frame every second for training. Use high-scoring detector boxes with a known alliance as positive examples. Use opposite colors, nearby and random locations, and time-shifted locations away from known detections as negative examples. These training labels inherit detector errors.
+
+For each match, align eleven sampled frames to a common field view and take the median at each pixel. Compare a projected 36-inch window with this background using color, intensity, edges and foreground changes on a five-by-five grid. Search nine nearby windows for each eligible missing robot. The guide comes from a distinct unmatched position on the map. Skip the low-confidence hidden start.
+
+The model needs a score of at least 0.8, an unoccupied location and a real vH2 or Parallax robot box in the same frame. Require at least 0.30 intersection over union with the window, centers within 20 inches, no opposing detector color, and separation from accepted detections. Export the raw robot box and preserve an unknown detector color separately from the estimated alliance. The guide team is not an identity observation. Window scores are uncalibrated.
+
+The negative controls shift the requested time and detector pool together by 200 samples. Omit controls whose target is within 42 inches of an existing detection in the shifted frame. The resulting controls have smaller denominators and test background confusion only. Thresholds were selected during development on these seven matches. A clean control result cannot establish overall precision or team identity.
+
+Out of 1,366 queries, 203 passed the window screen and 39 had distinct raw detector support. Of those, 22 had no color attribution from the original detector. Shifting earlier by 40 seconds gave 31 window hits over 1,082 eligible queries. Shifting later gave 39 over 1,129. Neither control had a surviving raw box. On the held-out noisy training labels, 4,727 of 5,596 positive crops and 137 of 17,294 negative crops passed the window score threshold.
+
+Keep the 39 separate from the main benchmark. The two additions on annotated frames, QM38 frame 60 and QM52 frame 389, did not match a marked center. The existing check stayed at 162 of 168. Main coverage remains 31,204 of 34,230 with 31,243 experimental candidates. All original 33,559 boxes and all mapped positions are unchanged.
+
+Median extraction time was 14.21 seconds per match including training examples and controls. This excludes fitting and scoring and is not an integrated app runtime. Use the directories above, then copy windows/scores.csv to results/glendale_windows.csv. Run the review command for each match. The window score appears beside the detector score when stepping through recovered boxes.
+
+```sh
+python window_detector.py "$ROOT/matches" "$NEW/narrow" "$DIRECT" "$SCALES" "$NEW/lanes" "$NEW/boxes" "$VH" "$NEW/main" "$NEW/windows"
+python review_crossings.py "$NEW/starts/38.json" "$NEW/short_visual/38.json" "$ROOT/matches/2026cagle_qm38/frames" "$NEW/short_visual/QM38.html" --lanes "$NEW/lanes/38.json" --extra "$NEW/tracks/38.json" --candidates "$NEW/boxes/38.json" --windows "$NEW/windows/38.json"
+python glendale_dashboard.py "$NEW/short_visual" --visual
+```
+
+## Cross-match appearance check
+
+The [appearance audit](results/glendale_event_gallery.csv) keeps one exact S1 roster match per second per team per source match, requiring the correct alliance and a confidence of at least 0.98. For every query crop remove the entire current match from the S4 appearance gallery. Compare the mean of the two highest cosine similarities for each team across all other rosters. The winner needs a similarity of at least 0.68 and a lead of at least 0.15 before checking the current roster. This retrospective test uses later matches as well as earlier ones.
+
+Of 27,803 main robot crops, 2,250 passing the field and appearance checks also had an exact high-confidence current number. None disagreed. The appearance test abstains on many crops. Five winning names were outside the current roster. Exclude duplicate predictions for the same team and frame from position checks. Of 3,968 additional appearance checks without an exact local number, 24 disagreed with the initial map and 30 lacked a one-to-one match within one meter. These are selected machine comparisons. The appearance and number models see the same pixels. Neither establishes correctness over visible time.
+
+The experimental crossing rule requires a source track moving between two labels, three distinct matching frames, no contradictory appearance vote in the swapped segment and a match to the original team after the track ends. Only accept boundary changes with fewer steps over 36 inches, less total distance and a physically reachable path for the recognized robot. Preserve coordinates and mark the second team as inferred by elimination. In QM69 frames 379–385 this gives 8533 the continuous track. Team 9772 has an implausible jump of about 81 inches at the end. Keep the proposal separate. Only changed maps are written. All 33,559 source boxes were preserved.
+
+The [withheld-number test](results/glendale_event_gallery_holdout.csv) reruns the main visual labeling stage for the changed match, separately withholding one- and five-second blocks in five folds. Other-match gallery predictions use no current number. The proposed swap appeared in four folds of each test. Disagreements fell from six to five out of 854 checks, with four unmatched in both tests. The fit used this event during development. No improvement is claimed on other events.
+
+For the QM57 audit, 696 had no strong appearance match in 3,252 detector crops or 400 projected starting-area windows. The extra scan sampled 80 locations on the blue end every 40 seconds through 160 seconds. The same scan found six matches in QM38 and one in QM50. On exact local reads of 696 in those controls, a lead above 0.15 alone recognized 405 of 485. The stricter rule including absolute similarity recognized 392. An obstructed or unfamiliar robot could still evade detection. These observations do not prove absence. Keep all scheduled samples, including the 802 unresolved for 696 in QM57.
+
+Run the optional grid extraction in the existing Parallax vision environment. The second command can omit both --grid and --focus. Copy scores.csv and holdout.csv from the new event_gallery directory to the dashboard results directory as glendale_event_gallery.csv and glendale_event_gallery_holdout.csv.
+
+```sh
+python gallery_grid.py "$ROOT/matches" "$MODELS" "$NEW/narrow" "$NEW/grid" --matches-to-test 57 38 50
+python event_gallery.py "$NEW/narrow" "$NEW/features" "$NEW/main" "$NEW/event_gallery" --starts "$NEW/starts" --focus 696 --grid "$NEW/grid"
+python review_crossings.py "$NEW/narrow/69.json" "$NEW/event_gallery/69.json" "$ROOT/matches/2026cagle_qm69/frames" "$NEW/short_visual/QM69-gallery.html"
+python glendale_dashboard.py "$NEW/short_visual" --visual
 ```

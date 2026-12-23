@@ -238,7 +238,7 @@ if(data.team_video){
  section.append(key);
  const grid=new Map(data.frames.map((f,i)=>[f.t,i]));
  const byTeam=new Map(data.tracks.map(t=>[String(t.team),t]));
- const identity=new Set(['opening_handoff','fragment_box','lane_camera','anonymous','appearance','detector_track','high_res','appearance_reassignment','ocr_reassignment']);
+ const identity=new Set(['parallax_relabel','opening_handoff','fragment_box','lane_camera','anonymous','appearance','detector_track','high_res','appearance_reassignment','ocr_reassignment']);
  const bars=[];
  for(const team of data.roster){
   const row=document.createElement('div'),track=byTeam.get(String(team)),n=data.frames.length;

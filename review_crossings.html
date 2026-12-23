@@ -1,0 +1,91 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Glendale • Identity review</title>
+<style>
+body{margin:2rem auto;padding:0 1rem;max-width:1240px;background:#0d1927;color:#e7f0fa;font:16px/1.5 system-ui}
+h1{font-size:clamp(24px,3vw,36px);margin:0}p,small{color:#aac2d6}nav,section{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+button{background:#203852;color:#d4eeff;border:1px solid #42607a;border-radius:7px;padding:.6em 1em;cursor:pointer;font:inherit}
+button:hover,button:focus-visible{border-color:#79ddee}img{width:100%;margin:14px 0;aspect-ratio:16/9;object-fit:contain;background:#060c13}
+input{flex:1;accent-color:#78eac3;min-width:120px}output{font-variant-numeric:tabular-nums}
+#changes{margin-top:1rem;min-height:3rem}strong{color:#78eac3;font-size:19px}article{border-left:3px solid #78eac3;padding:4px 16px;background:#172b40}
+figure{position:relative;margin:14px 0}figure img{display:block;margin:0}
+#overlay{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#lane{color:#ffdc64;margin-top:.5em}
+</style>
+<small id="label"></small><h1>Review identity changes</h1>
+<p>Choose a crossing to open the original video frames. Arrow keys step by 0.2 seconds. Green labels are estimates. Both maps use the same positions.</p>
+<nav id="groups"></nav>
+<nav id="lane"></nav>
+<figure><img alt="Original Glendale match frame" id="frame"><svg id="overlay" viewBox="0 0 1920 1080"></svg></figure>
+<section><button id="prev">←</button><button id="play">Play</button><button id="next">→</button>
+<input type="range" aria-label="Replay frame" id="slider" min="0" step="1"><output id="clock"></output></section>
+<section id="changes"></section>
+<p>Field coordinates are percentages from the blue wall and the far sideline. The replay uses local JPEGs from the original archive.</p>
+<script>
+const data=__DATA__, el=id=>document.getElementById(id), slider=el('slider');
+el('label').textContent=data.match+'  /  5 FPS'; slider.max=data.frames.length-1;
+const hits=Object.keys(data.lanes).map(Number).sort((a,b)=>a-b);
+let timer;
+if(hits.length){
+ const next=document.createElement('button');next.textContent='Next lane sighting';
+ next.onclick=()=>{stop();show(hits.find(k=>k>+slider.value)??hits[0])};
+ el('lane').append(next,'Yellow boxes mark additional corner detections on '+hits.length+' frames.');
+}
+const recovered=Object.keys(data.extra).map(Number).sort((a,b)=>a-b);
+if(recovered.length){
+ const btn=document.createElement('button');btn.textContent='Recovered corner track';
+ btn.onclick=()=>{stop();show(recovered[0])};el('lane').append(btn)
+}
+const boxes=Object.keys(data.candidates).map(Number).sort((a,b)=>a-b);
+if(boxes.length){
+ const next=document.createElement('button');next.textContent='Next recovered box';
+ next.onclick=()=>{stop();show(boxes.find(k=>k>+slider.value)??boxes[0])};
+ el('lane').append(next,'Pink outlines show current-frame candidates on '+boxes.length+' frames.');
+}
+function show(k){
+ k=Math.max(0,Math.min(data.frames.length-1,k));slider.value=k;
+ const [t,rows]=data.frames[k];
+ el('frame').src=data.url+'/f_'+String(k).padStart(4,'0')+'.jpg';
+ el('clock').textContent=t.toFixed(1)+' s · frame '+k;
+ el('overlay').replaceChildren();
+ const extra=data.extra[k]??[];
+ for(const item of [...(data.lanes[k]??[]),...extra,...(data.candidates[k]??[])]){
+  if(!item.box)continue;
+  const [x,y,u,v]=item.box;
+  const rect=document.createElementNS('http://www.w3.org/2000/svg','rect');
+  for(const [key,value] of Object.entries({x,y,width:u-x,height:v-y,fill:'none',stroke:item.guide_team?'#ff85bf':item.team?'#69dbff':'#ffdc64','stroke-width':4}))rect.setAttribute(key,value);
+  el('overlay').append(rect)
+ }
+ el('changes').replaceChildren();
+ for(const item of extra){
+  const card=document.createElement('article');
+  card.textContent=item.team+' · '+(item.box?'Corner detection':'Motion estimate')+(item.number?' · bumper read '+item.number:'')+' · field position '+item.xy.join('%, ')+'%';
+  el('changes').append(card)
+ }
+ for(const item of data.candidates[k]??[]){
+  const card=document.createElement('article');
+  const details=item.window_score==null?'':' · window score '+item.window_score.toFixed(2)+(item.detector_side==null?' · detector color unknown':'');
+  card.textContent=item.origin+' · '+item.side+' · detector score '+item.score.toFixed(2)+details+' · guided by estimated track '+item.guide_team;
+  el('changes').append(card)
+ }
+ if(!extra.length&&!rows.length&&!data.candidates[k])el('changes').textContent='No label change on this frame.';
+ for(const [from,to,x,y,indirect] of rows){
+  const box=document.createElement('article'),label=document.createElement('strong');
+  label.textContent=to;box.append(from+' → ',label,' · '+x+'%, '+y+'%'+(indirect?' · by elimination, uncertain':''));el('changes').append(box)
+ }
+}
+function stop(){clearInterval(timer);timer=null;el('play').textContent='Play'}
+function step(delta){stop();show(Number(slider.value)+delta)}
+for(const [a,b] of data.groups){
+ const btn=document.createElement('button');btn.textContent=data.frames[a][0]+'–'+data.frames[b][0]+' s';
+ btn.onclick=()=>{stop();show(a)};el('groups').append(btn)
+}
+slider.oninput=()=>step(0);el('prev').onclick=()=>step(-1);el('next').onclick=()=>step(1);
+document.onkeydown=e=>{if(['ArrowRight','ArrowLeft'].includes(e.key)){e.preventDefault();step(e.key==='ArrowRight'?1:-1)}};
+el('play').onclick=()=>{if(timer)return stop();el('play').textContent='Pause';
+ timer=setInterval(()=>{if(slider.value===slider.max)return stop();show(+slider.value+1)},200)};
+if(!data.groups.length && recovered.length){
+ document.querySelector('h1').textContent='Recovered corner track';
+ document.querySelector('p').textContent='Step through the gap with the arrow keys. Cyan marks corner observations. Pink marks new candidate boxes. Motion estimates have no box.';
+}
+show(data.groups[0]?.[0]??recovered[0]??hits[0]??0);
+</script></html>
